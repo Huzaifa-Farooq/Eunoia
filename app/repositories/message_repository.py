@@ -15,6 +15,19 @@ class MessageRepository:
         self.db.commit()
         self.db.refresh(msg)
         return msg
+    
+    def delete_message(self, message_id: int, conversation_id: int) -> None:
+        msg = (
+            self.db.query(Message)
+            .filter_by(id=message_id, conversation_id=conversation_id)
+            .first()
+        )
+        if msg:
+            self.db.delete(msg)
+            self.db.commit()
+            return True
+        
+        return False
 
     def list_by_conversation(self, conversation_id: int, limit: int = 10, offset: int = 0) -> list[Message]:
         return (

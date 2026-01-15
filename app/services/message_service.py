@@ -13,6 +13,10 @@ class MessageService:
 
     def get_messages(self, conversation_id: int, limit: int = 10, offset: int = 0) -> list[Message]:
         return self.msg_repo.list_by_conversation(conversation_id, limit, offset)
+    
+    def delete_message(self, message_id: int, conversation_id: int) -> bool:
+        # TODO - implement delete logic
+        return self.msg_repo.delete_message(message_id, conversation_id)
 
     def send_message(self, conversation_id: int, user_text: str) -> Message:
         # 1. Save user message
