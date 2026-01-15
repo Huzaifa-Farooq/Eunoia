@@ -2,6 +2,11 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from app.core.config import Settings
 
+from app.models.user import User
+from app.models.agent import Agent
+from app.models.conversation import Conversation
+from app.models.message import Message
+
 
 settings = Settings()
 

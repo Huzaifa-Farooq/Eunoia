@@ -13,6 +13,9 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.db.base_class import Base
 from app.models import user
+from app.models import agent
+from app.models import conversation
+from app.models import message
 from app.core.config import Settings
 
 
