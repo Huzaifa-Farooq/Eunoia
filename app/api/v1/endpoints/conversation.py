@@ -36,7 +36,8 @@ def get_conversation(
     _ = Depends(verify_conversation_access)
     ):
     service = ConversationService(db)
-    return service.get_by_id(conversation_id)
+    conversation = service.get_by_id(conversation_id)
+    return conversation
 
 
 @router.post("/delete")

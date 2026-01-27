@@ -11,7 +11,10 @@ from app.models.user import User
 
 router = APIRouter(
     prefix="/messages", 
-    tags=["messages"]
+    tags=["messages"],
+    dependencies=[
+        Depends(get_current_user)
+        ]
     )
 
 
@@ -26,7 +29,7 @@ async def send_message(
         conversation_id=payload.conversation_id,
         user_text=payload.content,
     )
-    return MessageResponse.model_validate(agent_reply)
+    return agent_reply
 
 
 @router.get("/{conversation_id}", response_model=list[MessageResponse])
@@ -44,7 +47,7 @@ def get_messages(
         limit=limit,
         offset=offset,
     )
-    return [MessageResponse.model_validate(msg) for msg in messages]
+    return messages
 
 
 @router.post('/delete', response_model=dict)

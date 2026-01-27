@@ -2,25 +2,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.core.exceptions import UserAlreadyExistsException
 from app.db.session import get_db
-from jose import jwt
-from pydantic import BaseModel
-from app.services.auth_service import AuthService
 from sqlalchemy.orm import Session
 from app.db.session import get_db
 
+from app.services.auth_service import AuthService
 from app.core.security import verify_password, create_access_token
+from app.schemas.auth import LoginRequest, RegisterRequest
+
 
 router = APIRouter(prefix="/auth", tags=["auth"])
-
-class LoginRequest(BaseModel):
-    email: str
-    password: str
-
-
-class RegisterRequest(BaseModel):
-    name: str
-    email: str
-    password: str
 
 
 @router.post("/login")
@@ -62,6 +52,6 @@ def register(
 
 @router.post("/logout")
 def logout():
-    # In a real application, you might want to handle token blacklisting here
+    # TODO: clear token etc
     return {"message": "Successfully logged out"}
 
