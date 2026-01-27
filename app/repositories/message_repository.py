@@ -8,7 +8,7 @@ class MessageRepository:
     def add_message(self, conversation_id: int, role: str, content: str) -> Message:
         msg = Message(
             conversation_id=conversation_id,
-            role=role,
+            author_type=role,
             content=content,
         )
         self.db.add(msg)

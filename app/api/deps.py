@@ -47,11 +47,11 @@ def get_current_user(
 
 
 def verify_conversation_access(
-    user, 
-    payload: MessageCreateRequest,
+    conversation_id: int,
+    user = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     conversation_service = ConversationService(db)
-    if not conversation_service.user_has_access_to_conversation(user.id, payload.conversation_id):
+    if not conversation_service.user_has_access_to_conversation(user.id, conversation_id):
         raise HTTPException(status_code=403, detail="Access to this conversation is forbidden")
     return True

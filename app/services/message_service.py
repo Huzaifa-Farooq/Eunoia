@@ -1,7 +1,7 @@
 from sqlalchemy.orm import Session
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.message_repository import MessageRepository
-from app.models.message import Message
+from app.models.message import Message, AuthorType
 # from app.ai.agent import Agent  # your LLM wrapper
 
 
@@ -20,7 +20,7 @@ class MessageService:
 
     def send_message(self, conversation_id: int, user_text: str) -> Message:
         # 1. Save user message
-        self.msg_repo.add_message(conversation_id, "user", user_text)
+        self.msg_repo.add_message(conversation_id, AuthorType.USER, user_text)
 
         # 2. Load conversation context
         messages = self.msg_repo.list_by_conversation(conversation_id)
@@ -30,6 +30,6 @@ class MessageService:
         agent_reply = "This is a placeholder response from the agent."
 
         # 4. Save agent response
-        msg = self.msg_repo.add_message(conversation_id, "agent", agent_reply)
+        msg = self.msg_repo.add_message(conversation_id, AuthorType.AGENT, agent_reply)
 
         return msg

@@ -12,9 +12,6 @@ from app.models.user import User
 router = APIRouter(
     prefix="/messages", 
     tags=["messages"],
-    dependencies=[
-        Depends(get_current_user)
-        ]
     )
 
 
@@ -32,7 +29,7 @@ async def send_message(
     return agent_reply
 
 
-@router.get("/{conversation_id}", response_model=list[MessageResponse])
+@router.get("", response_model=list[MessageResponse])
 def get_messages(
     conversation_id: int,
     limit: int = 10,
