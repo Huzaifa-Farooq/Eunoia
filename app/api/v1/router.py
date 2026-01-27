@@ -1,9 +1,14 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
 from app.api.v1.endpoints.conversation import router as conversation_router
 from app.api.v1.endpoints.message import router as message_router
 from app.api.v1.endpoints.auth import router as auth_router
+from app.api.deps import get_current_user
 
-router = APIRouter(prefix="/v1")
+
+router = APIRouter(
+    prefix="/v1",
+    )
 
 @router.get("/")
 def read_root():

@@ -11,9 +11,12 @@ ACCESS_TOKEN_EXPIRE_MINUTES = 15
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 def hash_password(password: str) -> str:
+    return password
     return pwd_context.hash(password)
 
 def verify_password(password: str, hashed: str) -> bool:
+    print(password, hashed)
+    return password == hashed
     return pwd_context.verify(password, hashed)
 
 def create_access_token(data: dict):

@@ -24,8 +24,11 @@ class RegisterRequest(BaseModel):
 
 
 @router.post("/login")
-def login(data: LoginRequest):
-    service = AuthService(db=Depends(get_db))
+def login(
+    data: LoginRequest,
+    db: Session = Depends(get_db),
+    ):
+    service = AuthService(db)
     user = service.authenticate_user(
         email=data.email,
         password=data.password,
@@ -34,14 +37,14 @@ def login(data: LoginRequest):
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
     token = create_access_token({
-        "sub": str(user["id"])
+        "sub": str(user.id)
     })
     return {"access_token": token, "token_type": "bearer"}
 
 
 @router.post("/register")
 def register(
-    data: LoginRequest,
+    data: RegisterRequest,
     db: Session = Depends(get_db),
     ):
     service = AuthService(db)

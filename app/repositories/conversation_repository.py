@@ -25,3 +25,9 @@ class ConversationRepository:
             .limit(limit)
             .all()
         )
+    
+    def delete(self, conversation_id: int) -> None:
+        convo = self.get(conversation_id)
+        if convo:
+            self.db.delete(convo)
+            self.db.commit()

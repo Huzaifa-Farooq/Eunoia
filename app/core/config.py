@@ -6,6 +6,7 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "Eunoia"
     DB_URL: str = "sqlite:///./test.db"
     SECRET_KEY: str
+    ALGORITHM: str
 
     @property
     def DATABASE_URL(self) -> str:

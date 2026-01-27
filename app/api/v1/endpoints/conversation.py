@@ -3,36 +3,49 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.services.conversation_service import ConversationService
 from fastapi import Request
-from app.schemas.message import MessageCreateRequest, MessageResponse
+from app.schemas.conversation import ConversationResponse, DeleteConversationRequest
+from app.api.deps import verify_conversation_access, get_current_user
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
+
 
 @router.get("/")
 def list_conversations(
     db: Session = Depends(get_db),
+    user = Depends(get_current_user)
 ):
-    current_user_id = 3
     service = ConversationService(db)
-    conversations = service.list_conversations(user_id=current_user_id)
-    print(conversations)
-    print(conversations[0].messages)
+    conversations = service.list_conversations(user_id=user.id)
     return conversations
 
 
 @router.post("/create")
 async def start_conversation(
-    user_id: int,
+    user = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if not user_id:
-        return {"error": "User ID is required"}
-
     service = ConversationService(db)
-    conversation = service.start_conversation(user_id=user_id)
+    conversation = service.start_conversation(user_id=user.id)
     return conversation
 
 
-# @router.get("/{conversation_id}", response_model=ConversationResponse)
-# def get_conversation(conversation_id: int, db: Session = Depends(get_db)):
-#     service = ConversationService(db)
-#     return service.get_conversation(conversation_id)
+@router.get("/{conversation_id}", response_model=ConversationResponse)
+def get_conversation(
+    conversation_id: int, 
+    db: Session = Depends(get_db),
+    _ = Depends(verify_conversation_access)
+    ):
+    service = ConversationService(db)
+    return service.get_by_id(conversation_id)
+
+
+@router.post("/delete")
+def delete_conversation(
+    payload: DeleteConversationRequest,
+    db: Session = Depends(get_db),
+    user = Depends(get_current_user),
+    _ = Depends(verify_conversation_access),
+):
+    service = ConversationService(db)
+    service.delete_by_id(conversation_id=payload.conversation_id)
+    return {"detail": "Conversation deleted successfully"}
