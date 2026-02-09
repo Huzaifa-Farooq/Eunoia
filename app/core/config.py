@@ -4,9 +4,11 @@ import os
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "Eunoia"
-    DB_URL: str = "sqlite:///./test.db"
+    DB_URL: str
     SECRET_KEY: str
     ALGORITHM: str
+    PINECONE_API_KEY: str
+    ACCESS_TOKEN_EXPIRE_MINUTES: str
 
     @property
     def DATABASE_URL(self) -> str:
