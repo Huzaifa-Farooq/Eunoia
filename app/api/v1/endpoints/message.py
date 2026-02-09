@@ -23,6 +23,7 @@ async def send_message(
 ):
     service = MessageService(db)
     agent_reply = service.send_message(
+        user_id=user.id,
         conversation_id=payload.conversation_id,
         user_text=payload.content,
     )
