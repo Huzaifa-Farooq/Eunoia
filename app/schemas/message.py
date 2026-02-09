@@ -21,6 +21,7 @@ class MessageResponse(BaseModel):
     content: str
     author_type: AuthorType
     created_at: datetime
+    labels: str | None
 
     model_config = ConfigDict(from_attributes=True)
 
