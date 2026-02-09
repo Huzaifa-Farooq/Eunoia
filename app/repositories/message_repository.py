@@ -5,11 +5,22 @@ class MessageRepository:
     def __init__(self, db: Session):
         self.db = db
 
-    def add_message(self, conversation_id: int, role: str, content: str) -> Message:
+    def add_message(
+            self, 
+            conversation_id: int, 
+            role: str, 
+            content: str, 
+            audio_file_id: int | None,
+            message_type: str,
+            labels: list
+        ) -> Message:
         msg = Message(
             conversation_id=conversation_id,
             author_type=role,
             content=content,
+            labels=",".join(labels) if labels else '',
+            message_type=message_type,
+            audio_file_id=audio_file_id
         )
         self.db.add(msg)
         self.db.commit()

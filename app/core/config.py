@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     ALGORITHM: str
     PINECONE_API_KEY: str
     ACCESS_TOKEN_EXPIRE_MINUTES: str
+    FILE_STORAGE_PATH: str
 
     @property
     def DATABASE_URL(self) -> str:

@@ -1,5 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Depends
 from sqlalchemy.orm import Session
+from typing import Optional
 
 from app.db.session import get_db
 from app.services.message_service import MessageService
@@ -17,20 +18,24 @@ router = APIRouter(
 
 @router.post("/create", response_model=MessageResponse)
 async def send_message(
-    payload: MessageCreateRequest,
+    conversation_id: int = Form(...),
+    content: Optional[str] = Form(None),
+    audio: Optional[UploadFile] = File(None),
+
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user)
 ):
     service = MessageService(db)
     agent_reply = service.send_message(
         user_id=user.id,
-        conversation_id=payload.conversation_id,
-        user_text=payload.content,
+        conversation_id=conversation_id,
+        user_text=content,
+        audio_file=audio
     )
     return agent_reply
 
 
-@router.get("", response_model=list[MessageResponse])
+@router.get("/", response_model=list[MessageResponse])
 def get_messages(
     conversation_id: int,
     limit: int = 10,
