@@ -18,5 +18,6 @@ class Message(Base):
     author_type = Column(Enum(AuthorType), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     content = Column(Text, nullable=False)
+    labels = Column(Text)  # Comma-separated labels
 
     conversation = relationship("Conversation", back_populates="messages")
