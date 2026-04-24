@@ -39,6 +39,13 @@ class MessageRepository:
             return True
         
         return False
+    
+    def get_by_id_and_conversation(self, message_id: int, conversation_id: int) -> Message | None:
+        return (
+            self.db.query(Message)
+            .filter_by(id=message_id, conversation_id=conversation_id)
+            .first()
+        )
 
     def list_by_conversation(self, conversation_id: int, limit: int = 10, offset: int = 0) -> list[Message]:
         return (

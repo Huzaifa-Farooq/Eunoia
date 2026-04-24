@@ -12,6 +12,9 @@ class AudioFileRepository:
         self.db.commit()
         self.db.refresh(audio_file)
         return audio_file
+
+    def get_audio_file(self, _id: int) -> AudioFile | None:
+        return self.db.query(AudioFile).filter_by(id=_id).first()
     
     def delete_audio_file(self, _id) -> bool:
         audio_file = self.db.query(AudioFile).filter_by(id=_id).first()

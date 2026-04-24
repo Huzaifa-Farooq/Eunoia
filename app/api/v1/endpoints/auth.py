@@ -2,12 +2,15 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.core.exceptions import UserAlreadyExistsException
 from app.db.session import get_db
-from sqlalchemy.orm import Session
-from app.db.session import get_db
 
 from app.services.auth_service import AuthService
-from app.core.security import verify_password, create_access_token
-from app.schemas.auth import LoginRequest, RegisterRequest
+from app.core.security import (
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+    is_expected_token_type,
+)
+from app.schemas.auth import LoginRequest, RegisterRequest, RefreshTokenRequest
 
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -26,10 +29,12 @@ def login(
     if not user:
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    token = create_access_token({
-        "sub": str(user.id)
-    })
-    return {"access_token": token, "token_type": "bearer"}
+    token_data = {"sub": str(user.id)}
+    return {
+        "access_token": create_access_token(token_data),
+        "refresh_token": create_refresh_token(token_data),
+        "token_type": "bearer",
+    }
 
 
 @router.post("/register")
@@ -52,6 +57,28 @@ def register(
 
 @router.post("/logout")
 def logout():
-    # TODO: clear token etc
+    # Stateless JWT logout is handled client-side by discarding tokens.
     return {"message": "Successfully logged out"}
+
+
+@router.post("/refresh")
+def refresh_token(data: RefreshTokenRequest):
+    try:
+        payload = decode_token(data.refresh_token)
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid refresh token")
+
+    if not is_expected_token_type(payload, "refresh"):
+        raise HTTPException(status_code=401, detail="Invalid refresh token type")
+
+    user_id = payload.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid refresh token")
+
+    token_data = {"sub": user_id}
+    return {
+        "access_token": create_access_token(token_data),
+        "refresh_token": create_refresh_token(token_data),
+        "token_type": "bearer",
+    }
 

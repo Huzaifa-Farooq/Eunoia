@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.services.conversation_service import ConversationService
