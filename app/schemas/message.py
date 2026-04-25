@@ -20,6 +20,9 @@ class MessageResponse(BaseModel):
     conversation_id: int
     content: str
     author_type: AuthorType
+    message_type: str
+    audio_file_id: int | None
+    in_reply_to_message_id: int | None
     created_at: datetime
     labels: str | None
 

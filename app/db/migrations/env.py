@@ -16,6 +16,7 @@ from app.models import user
 from app.models import agent
 from app.models import conversation
 from app.models import message
+from app.models import audio_file
 from app.core.config import Settings
 
 

@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from typing import Optional
 
@@ -36,6 +37,7 @@ async def send_message(
         user_text=content,
         audio_file=audio
     )
+    print(agent_reply)
     return agent_reply
 
 
@@ -62,11 +64,38 @@ async def delete_message(
     payload: DeleteMessageRequest,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-    _ = Depends(verify_conversation_access)
 ):
+    convo_service = ConversationService(db)
+    if not convo_service.user_has_access_to_conversation(user.id, payload.conversation_id):
+        raise HTTPException(status_code=403, detail="Access to this conversation is forbidden")
+
     service = MessageService(db)
     success = service.delete_message(
         message_id=payload.message_id,
         conversation_id=payload.conversation_id,
     )
+
+    if not success:
+        raise HTTPException(status_code=404, detail="Message not found")
+
     return {"success": success}
+
+
+@router.get("/{message_id}/audio")
+def get_audio_file(
+    message_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Serve audio file from a message with access control validation."""
+    service = MessageService(db)
+    try:
+        audio_path = service.get_audio_path(message_id, user.id)
+        if not audio_path:
+            raise HTTPException(status_code=404, detail="Audio file not found")
+        return FileResponse(audio_path, media_type="audio/wav")
+    except Exception as e:
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied or audio file not found"
+        )

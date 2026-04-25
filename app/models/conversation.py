@@ -8,7 +8,7 @@ class Conversation(Base):
     __tablename__ = "conversations"
 
     id = Column(Integer, primary_key=True)
-    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, unique=True)
     agent_id = Column(Integer, ForeignKey("agents.id"), nullable=False)
 
     created_at = Column(DateTime, default=datetime.utcnow)

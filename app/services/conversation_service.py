@@ -19,7 +19,7 @@ class ConversationService:
         return self.convo_repo.list_by_user(user_id=user_id)
     
     def start_conversation(self, user_id: int):
-        return self.convo_repo.create(user_id=user_id)
+        return self.convo_repo.get_or_create_by_user_id(user_id=user_id)
     
     def user_has_access_to_conversation(self, user_id: int, conversation_id: int) -> bool:
         convo = self.convo_repo.get(conversation_id)

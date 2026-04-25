@@ -10,16 +10,6 @@ from app.api.deps import verify_conversation_access, get_current_user
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
 
-@router.get("/")
-def list_conversations(
-    db: Session = Depends(get_db),
-    user = Depends(get_current_user)
-):
-    service = ConversationService(db)
-    conversations = service.list_conversations(user_id=user.id)
-    return conversations
-
-
 @router.post("/create")
 async def start_conversation(
     user = Depends(get_current_user),

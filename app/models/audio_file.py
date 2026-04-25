@@ -1,5 +1,6 @@
-from sqlalchemy import Column, Integer, Text, ForeignKey, DateTime, Enum
+from sqlalchemy import Column, Integer, Text
 from app.db.base_class import Base
+from sqlalchemy.orm import relationship
 
 
 class AudioFile(Base):

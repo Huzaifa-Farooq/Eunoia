@@ -1,5 +1,5 @@
 from sqlalchemy.orm import Session
-from app.models.message import Message
+from app.models.message import Message, AuthorType
 
 class MessageRepository:
     def __init__(self, db: Session):
@@ -12,7 +12,8 @@ class MessageRepository:
             content: str, 
             audio_file_id: int | None,
             message_type: str,
-            labels: list
+            labels: list,
+            in_reply_to_message_id: int | None = None,
         ) -> Message:
         msg = Message(
             conversation_id=conversation_id,
@@ -20,7 +21,8 @@ class MessageRepository:
             content=content,
             labels=",".join(labels) if labels else '',
             message_type=message_type,
-            audio_file_id=audio_file_id
+            audio_file_id=audio_file_id,
+            in_reply_to_message_id=in_reply_to_message_id,
         )
         self.db.add(msg)
         self.db.commit()
@@ -44,6 +46,20 @@ class MessageRepository:
         return (
             self.db.query(Message)
             .filter_by(id=message_id, conversation_id=conversation_id)
+            .first()
+        )
+
+    def get_by_id(self, message_id: int) -> Message | None:
+        return self.db.query(Message).filter_by(id=message_id).first()
+
+    def get_agent_reply_to_message(self, conversation_id: int, parent_message_id: int) -> Message | None:
+        return (
+            self.db.query(Message)
+            .filter_by(
+                conversation_id=conversation_id,
+                author_type=AuthorType.AGENT,
+                in_reply_to_message_id=parent_message_id,
+            )
             .first()
         )
 

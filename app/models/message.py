@@ -12,7 +12,7 @@ class AuthorType(enum.Enum):
 
 class MessageType(enum.Enum):
     TEXT = "text"
-    AUDIO = "file"
+    AUDIO = "audio"
 
 
 class Message(Base):
@@ -27,6 +27,8 @@ class Message(Base):
     labels = Column(Text)
 
     audio_file_id = Column(Integer, ForeignKey("audio_files.id"), nullable=True)
+    in_reply_to_message_id = Column(Integer, ForeignKey("messages.id"), nullable=True)
 
     conversation = relationship("Conversation", back_populates="messages")
     audio_file = relationship("AudioFile", cascade="all, delete")
+    in_reply_to_message = relationship("Message", remote_side=[id], foreign_keys=[in_reply_to_message_id])

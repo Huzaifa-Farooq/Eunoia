@@ -23,7 +23,7 @@ class AudioFileService:
     def delete_audio_file_with_storage(self, audio_file: AudioFile) -> bool:
         self.filestorage_service.delete_file(audio_file.public_url)
         return self.audio_repo.delete_audio_file(audio_file.id)
-    
+
     def save_audio_file(self, audio_file: UploadFile) -> AudioFile:
         public_url = self.filestorage_service.save_file(audio_file.file.read(), audio_file.filename)
         return self.audio_repo.add_audio_file(duration=0, public_url=public_url)

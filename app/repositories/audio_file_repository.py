@@ -19,8 +19,8 @@ class AudioFileRepository:
     def delete_audio_file(self, _id) -> bool:
         audio_file = self.db.query(AudioFile).filter_by(id=_id).first()
         if not audio_file:
-            return False
-        
+            return True  # already deleted due to cascade condition
+
         self.db.delete(audio_file)
         self.db.commit()
         return True
