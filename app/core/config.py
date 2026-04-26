@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: str
     REFRESH_TOKEN_EXPIRE_DAYS: str = "7"
     FILE_STORAGE_PATH: str
+    LOG_LEVEL: str = "INFO"
+    LOG_FILE_PATH: str = "logs/backend.log"
 
     @property
     def DATABASE_URL(self) -> str:
