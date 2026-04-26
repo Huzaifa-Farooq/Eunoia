@@ -15,6 +15,12 @@ class MessageCreateRequest(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class MessageEmbeddingResponse(BaseModel):
+    message_id: int
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class MessageResponse(BaseModel):
     id: int
     conversation_id: int
@@ -23,6 +29,8 @@ class MessageResponse(BaseModel):
     message_type: str
     audio_file_id: int | None
     in_reply_to_message_id: int | None
+    referenced_user_message_ids: list[int] | None = None
+    embedding: MessageEmbeddingResponse | None = None
     created_at: datetime
     labels: str | None
 

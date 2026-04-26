@@ -8,13 +8,10 @@ class ConversationRepository:
         self.db = db
 
     def create(self, user_id: int, agent_id: int = 1) -> Conversation:
-        print(f"Attempting to create conversation for user_id={user_id} with agent_id={agent_id}")
         existing = self.get_by_user_id(user_id)
         if existing:
-            print(f"Conversation already exists for user_id={user_id}, returning existing conversation with id={existing.id}")
             return existing
 
-        print(f"No existing conversation found for user_id={user_id}, creating new one.")
         convo = Conversation(user_id=user_id, agent_id=agent_id)
         self.db.add(convo)
         self.db.commit()

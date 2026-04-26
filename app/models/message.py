@@ -24,6 +24,7 @@ class Message(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     content = Column(Text, nullable=False)
     message_type = Column(Enum(MessageType), nullable=False, default=MessageType.TEXT)
+    intent = Column(Text, nullable=True)
     labels = Column(Text)
 
     audio_file_id = Column(Integer, ForeignKey("audio_files.id"), nullable=True)
@@ -32,3 +33,10 @@ class Message(Base):
     conversation = relationship("Conversation", back_populates="messages")
     audio_file = relationship("AudioFile", cascade="all, delete")
     in_reply_to_message = relationship("Message", remote_side=[id], foreign_keys=[in_reply_to_message_id])
+    embedding = relationship(
+        "MessageEmbedding",
+        back_populates="message",
+        uselist=False,
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )

@@ -12,7 +12,7 @@ class ConversationService:
         self.convo_repo = ConversationRepository(db)
         self.msg_repo = MessageRepository(db)
         self.audio_file_service = AudioFileService(db)
-        self.memory_service = MemoryService()
+        self.memory_service = MemoryService(db)
         # self.agent = Agent()
 
     def list_conversations(self, user_id: int):

@@ -17,7 +17,7 @@ def configure_logging() -> None:
 		sink=lambda message: print(message, end=""),
 		level=settings.LOG_LEVEL.upper(),
 		format=_LOG_FORMAT,
-		colorize=False,
+		colorize=True,
 		backtrace=False,
 		diagnose=False,
 	)

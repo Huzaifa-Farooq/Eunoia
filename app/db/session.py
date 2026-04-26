@@ -5,7 +5,9 @@ from app.core.config import Settings
 from app.models.user import User
 from app.models.agent import Agent
 from app.models.conversation import Conversation
+from app.models.audio_file import AudioFile
 from app.models.message import Message
+from app.models.memory_vector import MessageEmbedding
 
 
 settings = Settings()

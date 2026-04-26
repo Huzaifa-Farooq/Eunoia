@@ -1,4 +1,5 @@
 from sqlalchemy.orm import Session
+from datetime import datetime, date, time
 from app.models.message import Message, AuthorType
 
 class MessageRepository:
@@ -12,6 +13,7 @@ class MessageRepository:
             content: str, 
             audio_file_id: int | None,
             message_type: str,
+            intent: str | None,
             labels: list,
             in_reply_to_message_id: int | None = None,
         ) -> Message:
@@ -21,6 +23,7 @@ class MessageRepository:
             content=content,
             labels=",".join(labels) if labels else '',
             message_type=message_type,
+            intent=intent,
             audio_file_id=audio_file_id,
             in_reply_to_message_id=in_reply_to_message_id,
         )
@@ -72,3 +75,56 @@ class MessageRepository:
             .limit(limit)
             .all()
         )
+
+    def list_all_by_conversation(self, conversation_id: int) -> list[Message]:
+        return (
+            self.db.query(Message)
+            .filter_by(conversation_id=conversation_id)
+            .order_by(Message.created_at)
+            .all()
+        )
+
+    def get_user_messages_by_ids(
+            self,
+            conversation_id: int,
+            message_ids: list[int],
+        ) -> list[Message]:
+        if not message_ids:
+            return []
+
+        return (
+            self.db.query(Message)
+            .filter(
+                Message.conversation_id == conversation_id,
+                Message.author_type == AuthorType.USER,
+                Message.id.in_(message_ids),
+            )
+            .order_by(Message.created_at.desc())
+            .all()
+        )
+
+    def list_user_messages(
+            self,
+            conversation_id: int,
+            date_from: str | None = None,
+            date_to: str | None = None,
+            exclude_message_ids: list[int] | None = None,
+            limit: int = 25,
+        ) -> list[Message]:
+        query = self.db.query(Message).filter(
+            Message.conversation_id == conversation_id,
+            Message.author_type == AuthorType.USER,
+        )
+
+        if exclude_message_ids:
+            query = query.filter(~Message.id.in_(exclude_message_ids))
+
+        if date_from:
+            from_dt = datetime.combine(date.fromisoformat(date_from), time.min)
+            query = query.filter(Message.created_at >= from_dt)
+
+        if date_to:
+            to_dt = datetime.combine(date.fromisoformat(date_to), time.max)
+            query = query.filter(Message.created_at <= to_dt)
+
+        return query.order_by(Message.created_at.desc()).limit(limit).all()

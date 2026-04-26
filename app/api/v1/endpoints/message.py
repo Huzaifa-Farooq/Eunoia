@@ -37,7 +37,6 @@ async def send_message(
         user_text=content,
         audio_file=audio
     )
-    print(agent_reply)
     return agent_reply
 
 

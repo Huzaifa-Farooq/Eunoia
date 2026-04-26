@@ -4,6 +4,10 @@ from app.repositories.audio_file_repository import AudioFileRepository
 from app.ai.whisper_model import WhisperModel
 from app.models.audio_file import AudioFile
 from fastapi import UploadFile
+from app.core.logging import get_logger
+
+
+logger = get_logger(__name__)
 
 
 class AudioFileService:

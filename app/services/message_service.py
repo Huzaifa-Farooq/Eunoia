@@ -1,12 +1,23 @@
 from sqlalchemy.orm import Session
+from fastapi import HTTPException, UploadFile
+
+from app.core.logging import get_logger
+
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.message_repository import MessageRepository
+
 from app.services.audio_file_service import AudioFileService
+from app.services.memory_service import MemoryService
+
 from app.models.message import Message, AuthorType, MessageType
+
 from app.ai.classifier import MessageClassifier
 from app.ai.agent import Agent
-from app.services.memory_service import MemoryService
-from fastapi import HTTPException, UploadFile
+
+from app.pipelines.query_parser.query_parser import parse_query
+
+
+logger = get_logger(__name__)
 
 
 class MessageService:
@@ -14,9 +25,60 @@ class MessageService:
         self.convo_repo = ConversationRepository(db)
         self.msg_repo = MessageRepository(db)
         self.audio_file_service = AudioFileService(db)
-        self.memory_service = MemoryService()
+        self.memory_service = MemoryService(db)
         self.classifier = MessageClassifier()
         self.agent = Agent()
+
+    def _save_user_message(
+            self,
+            conversation_id: int,
+            user_text: str,
+            audio_file_id: int | None,
+            audio_file: UploadFile | None,
+            intent: str | None,
+            labels: list[str],
+        ) -> Message:
+        return self.msg_repo.add_message(
+            conversation_id=conversation_id,
+            role=AuthorType.USER,
+            content=user_text,
+            audio_file_id=audio_file_id,
+            message_type=MessageType.AUDIO if audio_file else MessageType.TEXT,
+            intent=intent,
+            labels=labels,
+        )
+    
+    def _save_agent_message(
+            self,
+            conversation_id: int,
+            user_message_id: int,
+            content: str,
+            referenced_user_message_ids: list[int] | None = None,
+        ) -> Message:
+        msg = self.msg_repo.add_message(
+            conversation_id=conversation_id,
+            role=AuthorType.AGENT,
+            content=content,
+            audio_file_id=None,
+            message_type=MessageType.TEXT,
+            intent=None,
+            labels=[],
+            in_reply_to_message_id=user_message_id,
+        )
+        setattr(msg, "referenced_user_message_ids", referenced_user_message_ids)
+        return msg
+
+    def _build_summary_text(self, user_messages: list[Message], date_label: str | None = None) -> str:
+        if not user_messages:
+            return "I could not find enough user messages to summarize for that request."
+
+        header = "Here is a summary of what you shared"
+        if date_label:
+            header += f" ({date_label})"
+        header += ":"
+
+        preview = [f"- {m.content}" for m in user_messages[:5]]
+        return header + "\n" + "\n".join(preview)
 
     def get_messages(self, conversation_id: int, limit: int = 10, offset: int = 0) -> list[Message]:
         return self.msg_repo.list_by_conversation(conversation_id, limit, offset)
@@ -97,48 +159,68 @@ class MessageService:
             raise HTTPException(status_code=400, detail="Either text or audio input is required")
 
         audio_file_id = aud_obj.id if aud_obj else None
+        parsed = parse_query(user_text)
+        intent = (parsed.get("intent") or "").lower()
+        if intent == "log":
+            intent = "memorize"
+        parsed_date = parsed.get("date") or {}
+        date_from = parsed_date.get("date_from") if parsed_date.get("matched") else None
+        date_to = parsed_date.get("date_to") if parsed_date.get("matched") else None
+        labels = parsed.get("labels") or []
 
-        # get labels/categories
-        print(f"Parsing message: {user_text}")
-        labels = self.classifier.get_category_labels(user_text)
+        logger.info(f"Parsed user query {user_text} with intent '{intent}', labels {labels}, date_from {date_from}, date_to {date_to}, labels {labels}")
 
-        # Save user message
-        user_msg = self.msg_repo.add_message(
-            conversation_id=conversation_id, 
-            role=AuthorType.USER, 
-            content=user_text,
+        user_msg = self._save_user_message(
+            conversation_id=conversation_id,
+            user_text=user_text,
             audio_file_id=audio_file_id,
-            message_type=MessageType.AUDIO if audio_file else MessageType.TEXT,
-            labels=labels
+            audio_file=audio_file,
+            intent=intent,
+            labels=labels,
         )
-        print(f"Saved user message with ID {user_msg.id} and labels {labels}")
 
-        print(f"Adding memory for message ID {user_msg.id}")
+        # Always generate and store embedding metadata for user messages.
         self.memory_service.add_memory(
             memory_id=user_msg.id,
             memory=user_text,
-            metadata={
-                "user_id": user_id,
-                "conversation_id": conversation_id,
-                "labels": ",".join(labels),
-                "created_at": user_msg.created_at.isoformat(),
-            },
         )
 
-        # Ask the agent
-        print(f"Getting agent response for conversation {conversation_id} and user {user_id} with labels {labels}")
-        agent_reply = self.agent.respond(conversation_id, user_id, labels)
-
-        # Save agent response
-        print(f"Saving agent response for message ID {user_msg.id}")
-        msg = self.msg_repo.add_message(
-            conversation_id=conversation_id,
-            role=AuthorType.AGENT,
-            content=agent_reply,
-            audio_file_id=None,
-            message_type=MessageType.TEXT,
-            labels=[],
-            in_reply_to_message_id=user_msg.id,
-        )
-
-        return msg
+        if intent == "memorize":
+            return self._save_agent_message(
+                conversation_id=conversation_id,
+                user_message_id=user_msg.id,
+                content="I've noted that down.",
+                referenced_user_message_ids=None,
+            )
+        elif intent == "summarize":
+            summary_result = self.memory_service.summarize(
+                user_id=user_id,
+                conversation_id=conversation_id,
+                query_text=user_text,
+                labels=labels,
+                date_from=date_from,
+                date_to=date_to,
+                exclude_message_ids=[user_msg.id],
+            )
+            return self._save_agent_message(
+                conversation_id=conversation_id,
+                user_message_id=user_msg.id,
+                content=summary_result["answer"],
+                referenced_user_message_ids=summary_result["referenced_user_message_ids"],
+            )
+        elif intent == "recall":
+            recall_result = self.memory_service.recall(
+                user_id=user_id,
+                conversation_id=conversation_id,
+                query_text=user_text,
+                labels=labels,
+                date_from=date_from,
+                date_to=date_to,
+                exclude_message_ids=[user_msg.id],
+            )
+            return self._save_agent_message(
+                conversation_id=conversation_id,
+                user_message_id=user_msg.id,
+                content=recall_result["answer"],
+                referenced_user_message_ids=recall_result["referenced_user_message_ids"],
+            )

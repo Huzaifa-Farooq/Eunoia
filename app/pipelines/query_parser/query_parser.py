@@ -2,6 +2,7 @@ import re
 from datetime import date, datetime, timedelta
 from calendar import monthrange
 from typing import Optional
+from app.ai.classifier import MessageClassifier
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -461,26 +462,39 @@ def extract_topic_keywords(text: str) -> list[str]:
     return result
 
 
+def extract_labels(text):
+    classifier = MessageClassifier()
+    labels = classifier.get_category_labels(text)
+    return labels
+
+
 def detect_intent(text: str) -> str:
+    """
+    intent can be of 3 types:
+    - summarize
+    - recall
+    - memorize
+    """
     lower = text.lower()
     if any(w in lower for w in ["summar", "overview", "recap", "digest"]):
         intent = "summarize"
-    elif any(w in lower for w in ["remind", "log", "save", "note", "record", "add"]):
-        intent = "log"
-    else:
+    elif any(w in lower for w in ["what", "when", "where", "who", "how", "find", "show", "recall", "remember", '?']):
         intent = "recall"
+    else:
+        intent = "memorize"
     return intent
 
 
 def parse_query(text: str) -> dict:
     """
-    Full query parser combining date extraction + topic keywords.
+    Full query parser combining date extraction + topic keywords + categorization labels.
 
     Returns:
     {
         "original_query" : str,
         "date"           : { raw_match, label, date_from, date_to, ... },
         "topics"         : [ "exams", "data science", ... ],
+        "labels"         : [ "label1", "label2", ... ],
         "intent"         : "recall" | "summarize" | "delete" | "log"
     }
     """
@@ -489,6 +503,7 @@ def parse_query(text: str) -> dict:
         "original_query": text,
         "date":   extract_date_range(text),
         "topics": extract_topic_keywords(text),
+        "labels": extract_labels(text),
         "intent": detect_intent(text),
     }
 

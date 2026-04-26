@@ -17,6 +17,7 @@ from app.models import agent
 from app.models import conversation
 from app.models import message
 from app.models import audio_file
+from app.models import memory_vector
 from app.core.config import Settings
 
 
