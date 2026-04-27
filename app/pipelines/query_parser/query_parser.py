@@ -5,24 +5,33 @@ from typing import Optional
 from app.ai.classifier import MessageClassifier
 
 
-# ── helpers ──────────────────────────────────────────────────────────────────
-
 MONTH_MAP: dict[str, int] = {
-    "january": 1,  "jan": 1,
-    "february": 2, "feb": 2,
-    "march": 3,    "mar": 3,
-    "april": 4,    "apr": 4,
+    "january": 1,  
+    "jan": 1,
+    "february": 2, 
+    "feb": 2,
+    "march": 3,    
+    "mar": 3,
+    "april": 4,    
+    "apr": 4,
     "may": 5,
-    "june": 6,     "jun": 6,
-    "july": 7,     "jul": 7,
-    "august": 8,   "aug": 8,
-    "september": 9,"sep": 9, "sept": 9,
-    "october": 10, "oct": 10,
-    "november": 11,"nov": 11,
-    "december": 12,"dec": 12,
+    "june": 6,     
+    "jun": 6,
+    "july": 7,     
+    "jul": 7,
+    "august": 8,   
+    "aug": 8,
+    "september": 9,
+    "sep": 9,
+    "october": 10, 
+    "oct": 10,
+    "november": 11,
+    "nov": 11,
+    "december": 12,
+    "dec": 12,
 }
 
-WEEKDAY_MAP: dict[str, int] = {
+WEEKDAY_MAP = {
     "monday": 0, "mon": 0,
     "tuesday": 1, "tue": 1, "tues": 1,
     "wednesday": 2, "wed": 2,
@@ -32,18 +41,18 @@ WEEKDAY_MAP: dict[str, int] = {
     "sunday": 6, "sun": 6,
 }
 
-NUMBER_WORDS: dict[str, int] = {
+NUMBER_WORDS = {
     "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4,
     "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
     "eleven": 11, "twelve": 12,
 }
 
 
-def _today() -> date:
+def _today():
     return date.today()
 
 
-def _word_to_num(token: str) -> Optional[int]:
+def _word_to_num(token):
     """Convert digit string or word number to int."""
     token = token.strip().lower()
     if token.isdigit():
@@ -51,31 +60,31 @@ def _word_to_num(token: str) -> Optional[int]:
     return NUMBER_WORDS.get(token)
 
 
-def _month_start(d: date) -> date:
+def _month_start(d):
     return d.replace(day=1)
 
 
-def _month_end(d: date) -> date:
+def _month_end(d):
     return d.replace(day=monthrange(d.year, d.month)[1])
 
 
-def _week_start(d: date) -> date:
-    return d - timedelta(days=d.weekday())          # Monday
+def _week_start(d):
+    return d - timedelta(days=d.weekday())
 
 
-def _week_end(d: date) -> date:
-    return _week_start(d) + timedelta(days=6)       # Sunday
+def _week_end(d):
+    return _week_start(d) + timedelta(days=6)
 
 
-def _year_start(d: date) -> date:
+def _year_start(d):
     return d.replace(month=1, day=1)
 
 
-def _year_end(d: date) -> date:
+def _year_end(d):
     return d.replace(month=12, day=31)
 
 
-def _add_months(d: date, months: int) -> date:
+def _add_months(d, months: int):
     """Add (or subtract) N months, clamping day to month end."""
     month = d.month - 1 + months
     year = d.year + month // 12
@@ -84,11 +93,11 @@ def _add_months(d: date, months: int) -> date:
     return d.replace(year=year, month=month, day=day)
 
 
-def _parse_month_token(token: str) -> Optional[int]:
+def _parse_month_token(token) :
     return MONTH_MAP.get(token.lower().rstrip("."))
 
 
-def _parse_day(token: str) -> Optional[int]:
+def _parse_day(token) :
     """Parse day token like '8', '8th', '21st' -> int."""
     token = re.sub(r"(st|nd|rd|th)$", "", token.strip())
     return int(token) if token.isdigit() else None
@@ -104,10 +113,10 @@ def _build_date(year: int, month: int, day: int) -> Optional[date]:
 # ── result dataclass (plain dict for simplicity) ─────────────────────────────
 
 def _result(
-    raw: str,
+    raw,
     date_from: Optional[date],
     date_to: Optional[date],
-    label: str,
+    label,
     is_range: bool = True,
 ) -> dict:
     return {
@@ -122,7 +131,7 @@ def _result(
 
 # ── pattern handlers (each returns a result dict or None) ────────────────────
 
-def _try_last_n_units(text: str) -> Optional[dict]:
+def _try_last_n_units(text) :
     """
     last 2 months / last 3 weeks / last 6 days / last 2 years
     past 2 months / past 3 weeks ...
@@ -150,7 +159,7 @@ def _try_last_n_units(text: str) -> Optional[dict]:
     return _result(m.group(0), date_from, today, f"last {n} {unit}(s)")
 
 
-def _try_next_n_units(text: str) -> Optional[dict]:
+def _try_next_n_units(text) :
     """
     next 2 months / next 3 weeks / next 6 days / next 2 years
     """
@@ -177,7 +186,7 @@ def _try_next_n_units(text: str) -> Optional[dict]:
     return _result(m.group(0), today, date_to, f"next {n} {unit}(s)")
 
 
-def _try_singular_relative(text: str) -> Optional[dict]:
+def _try_singular_relative(text) :
     """
     yesterday, last week, last month, last year,
     tomorrow, next week, next month, next year,
@@ -217,7 +226,7 @@ def _try_singular_relative(text: str) -> Optional[dict]:
     return None
 
 
-def _try_explicit_range(text: str) -> Optional[dict]:
+def _try_explicit_range(text) :
     """
     Feb 8 to Sep 29
     Feb 8 2024 to Sep 29 2024
@@ -280,7 +289,7 @@ def _try_explicit_range(text: str) -> Optional[dict]:
     return None
 
 
-def _try_named_month(text: str) -> Optional[dict]:
+def _try_named_month(text) :
     """
     February / February 2024 / Feb 2024  → whole month range
     February 8                           → single day
@@ -342,7 +351,7 @@ def _try_named_month(text: str) -> Optional[dict]:
     return None
 
 
-def _try_iso_date(text: str) -> Optional[dict]:
+def _try_iso_date(text) :
     """YYYY-MM-DD or DD/MM/YYYY or MM/DD/YYYY"""
     # ISO
     m = re.search(r"\b(\d{4})-(\d{2})-(\d{2})\b", text)
@@ -360,7 +369,7 @@ def _try_iso_date(text: str) -> Optional[dict]:
     return None
 
 
-def _try_specific_weekday(text: str) -> Optional[dict]:
+def _try_specific_weekday(text) :
     """
     last Monday / next Friday / this Thursday
     """
@@ -403,7 +412,7 @@ HANDLERS = [
 ]
 
 
-def extract_date_range(text: str) -> dict:
+def extract_date_range(text) -> dict:
     """
     Main entry point.
 
@@ -433,7 +442,7 @@ def extract_date_range(text: str) -> dict:
     }
 
 
-def extract_topic_keywords(text: str) -> list[str]:
+def extract_topic_keywords(text):
     """
     Lightweight keyword extractor using stopword removal + noun heuristics.
     No spaCy required. Good enough for M4 recall queries.
@@ -468,7 +477,7 @@ def extract_labels(text):
     return labels
 
 
-def detect_intent(text: str) -> str:
+def detect_intent(text) :
     """
     intent can be of 3 types:
     - summarize
@@ -485,13 +494,13 @@ def detect_intent(text: str) -> str:
     return intent
 
 
-def parse_query(text: str) -> dict:
+def parse_query(text):
     """
     Full query parser combining date extraction + topic keywords + categorization labels.
 
     Returns:
     {
-        "original_query" : str,
+        "original_query" ,
         "date"           : { raw_match, label, date_from, date_to, ... },
         "topics"         : [ "exams", "data science", ... ],
         "labels"         : [ "label1", "label2", ... ],
@@ -506,20 +515,3 @@ def parse_query(text: str) -> dict:
         "labels": extract_labels(text),
         "intent": detect_intent(text),
     }
-
-
-# ── pretty printer ────────────────────────────────────────────────────────────
-
-def _fmt(result: dict) -> str:
-    d = result["date"]
-    lines = [
-        f"  Query   : {result['original_query']}",
-        f"  Intent  : {result['intent']}",
-        f"  Topics  : {result['topics']}",
-        f"  Matched : {d['raw_match']!r}  ({d['label']})",
-        f"  From    : {d['date_from']}",
-        f"  To      : {d['date_to']}",
-        f"  Future? : {d['is_future']}",
-        f"  Range?  : {d['is_range']}",
-    ]
-    return "\n".join(lines)

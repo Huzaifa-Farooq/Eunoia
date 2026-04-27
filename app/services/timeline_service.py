@@ -1,0 +1,85 @@
+from sqlalchemy.orm import Session
+
+from app.models.conversation import Conversation
+from app.models.message import AuthorType, Message, MessageType
+from app.schemas.timeline import TimelineMemoryResponse
+
+
+class TimelineService:
+    def __init__(self, db: Session):
+        self.db = db
+
+    def list_memories(
+        self,
+        user_id: int,
+        conversation_id: int,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> list[TimelineMemoryResponse]:
+        query = (
+            self.db.query(Message)
+            .join(Conversation, Conversation.id == Message.conversation_id)
+            .filter(
+                Conversation.user_id == user_id,
+                Message.conversation_id == conversation_id,
+                Message.author_type == AuthorType.USER,
+                (Message.intent == "memorize") | (Message.intent.is_(None)),
+            )
+            .order_by(Message.id.desc())
+        )
+
+        rows = query.offset(offset).limit(limit).all()
+        return [self._to_timeline_memory(row) for row in rows]
+
+    def get_memory_detail(
+        self,
+        user_id: int,
+        conversation_id: int,
+        message_id: int,
+    ) -> TimelineMemoryResponse | None:
+        row = (
+            self.db.query(Message)
+            .join(Conversation, Conversation.id == Message.conversation_id)
+            .filter(
+                Conversation.user_id == user_id,
+                Message.conversation_id == conversation_id,
+                Message.id == message_id,
+                Message.author_type == AuthorType.USER,
+            )
+            .first()
+        )
+
+        if not row:
+            return None
+
+        return self._to_timeline_memory(row)
+
+    def _to_timeline_memory(self, message: Message) -> TimelineMemoryResponse:
+        tags = self._parse_tags(message.labels)
+        return TimelineMemoryResponse(
+            id=message.id,
+            conversation_id=message.conversation_id,
+            content=message.content,
+            created_at=message.created_at,
+            is_audio=(
+                message.message_type == MessageType.AUDIO and message.audio_file_id is not None
+            ),
+            tags=tags,
+        )
+
+    def _parse_tags(self, raw_labels: str | None) -> list[str]:
+        if not raw_labels:
+            return ["Other"]
+
+        parsed: list[str] = []
+        for raw in raw_labels.split(","):
+            clean = raw.strip()
+            if not clean:
+                continue
+            if clean not in parsed:
+                parsed.append(clean)
+
+        if not parsed:
+            return ["Other"]
+
+        return parsed

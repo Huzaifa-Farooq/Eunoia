@@ -1,6 +1,7 @@
 from sqlalchemy.orm import Session
 from datetime import datetime, date, time
 from app.models.message import Message, AuthorType
+from app.models.message_reference import MessageReference
 
 class MessageRepository:
     def __init__(self, db: Session):
@@ -15,6 +16,10 @@ class MessageRepository:
             message_type: str,
             intent: str | None,
             labels: list,
+            action_date_start: datetime | None = None,
+            action_date_end: datetime | None = None,
+            action_date_source: str | None = None,
+            referenced_user_message_ids: list[int] | None = None,
             in_reply_to_message_id: int | None = None,
         ) -> Message:
         msg = Message(
@@ -24,10 +29,26 @@ class MessageRepository:
             labels=",".join(labels) if labels else '',
             message_type=message_type,
             intent=intent,
+            action_date_start=action_date_start,
+            action_date_end=action_date_end,
+            action_date_source=action_date_source,
             audio_file_id=audio_file_id,
             in_reply_to_message_id=in_reply_to_message_id,
         )
         self.db.add(msg)
+        self.db.flush()
+
+        if referenced_user_message_ids:
+            unique_ids = list(dict.fromkeys(referenced_user_message_ids))
+            for referenced_message_id in unique_ids:
+                self.db.add(
+                    MessageReference(
+                        message_id=msg.id,
+                        referenced_message_id=referenced_message_id,
+                    )
+                )
+
+        self.db.refresh(msg)
         self.db.commit()
         self.db.refresh(msg)
         return msg
@@ -70,7 +91,7 @@ class MessageRepository:
         return (
             self.db.query(Message)
             .filter_by(conversation_id=conversation_id)
-            .order_by(Message.created_at)
+            .order_by(Message.created_at.desc())
             .offset(offset)
             .limit(limit)
             .all()
@@ -80,7 +101,7 @@ class MessageRepository:
         return (
             self.db.query(Message)
             .filter_by(conversation_id=conversation_id)
-            .order_by(Message.created_at)
+            .order_by(Message.created_at.desc())
             .all()
         )
 

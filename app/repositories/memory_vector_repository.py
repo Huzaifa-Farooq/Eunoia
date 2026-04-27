@@ -54,16 +54,15 @@ class MessageEmbeddingRepository:
         if intent is not None:
             query = query.filter(Message.intent == intent)
 
-        # TODO: avoid labels for now
-
+        # TODO: avoid labels. Instead use it in scoring
         # labels = filters.labels
         # if labels:
         #     query = query.filter(Message.labels.ilike(f"%{labels}%"))
 
-        date_range = filters.date_range
-        if date_range:
-            from_value = date_range.date_from
-            to_value = date_range.date_to
+        created_date_range = filters.created_date_range
+        if created_date_range:
+            from_value = created_date_range.date_from
+            to_value = created_date_range.date_to
             if from_value:
                 if isinstance(from_value, str):
                     from_value = datetime.combine(date.fromisoformat(from_value), time.min)
@@ -73,6 +72,23 @@ class MessageEmbeddingRepository:
                     to_value = datetime.combine(date.fromisoformat(to_value), time.max)
                 query = query.filter(Message.created_at <= to_value)
 
+        action_date_range = filters.action_date_range
+        if action_date_range:
+            from_value = action_date_range.date_from
+            to_value = action_date_range.date_to
+
+            query = query.filter(Message.action_date_start.isnot(None), Message.action_date_end.isnot(None))
+
+            if from_value:
+                if isinstance(from_value, str):
+                    from_value = datetime.combine(date.fromisoformat(from_value), time.min)
+                query = query.filter(Message.action_date_end >= from_value)
+
+            if to_value:
+                if isinstance(to_value, str):
+                    to_value = datetime.combine(date.fromisoformat(to_value), time.max)
+                query = query.filter(Message.action_date_start <= to_value)
+
         return query
 
     def _apply_exclusions(self, query, filters: MemoryQueryFilters | None):
@@ -81,6 +97,9 @@ class MessageEmbeddingRepository:
 
         if filters.excluded_message_ids:
             query = query.filter(~Message.id.in_(filters.excluded_message_ids))
+
+        if filters.excluded_conversation_ids:
+            query = query.filter(~Message.conversation_id.in_(filters.excluded_conversation_ids))
 
         return query
 
@@ -126,6 +145,9 @@ class MessageEmbeddingRepository:
                         "user_id": owner_user_id,
                         "conversation_id": message.conversation_id,
                         "created_at": message.created_at.isoformat(),
+                        "action_date_start": message.action_date_start.isoformat() if message.action_date_start else None,
+                        "action_date_end": message.action_date_end.isoformat() if message.action_date_end else None,
+                        "action_date_source": message.action_date_source,
                         "labels": message.labels or "",
                         "memory_text": message.content,
                     },

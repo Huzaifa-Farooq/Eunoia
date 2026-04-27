@@ -29,7 +29,7 @@ def initialize_models():
 def startup_event():
     configure_logging()
     logger.info("Backend startup complete project={}", settings.PROJECT_NAME)
-    initialize_models()
+    # initialize_models()
 
 
 app = FastAPI(

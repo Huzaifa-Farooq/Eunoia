@@ -6,7 +6,7 @@ from typing import Optional
 from app.db.session import get_db
 from app.services.message_service import MessageService
 from app.services.conversation_service import ConversationService
-from app.schemas.message import DeleteMessageRequest, MessageCreateRequest, MessageResponse
+from app.schemas.message import DeleteMessageRequest, MessageResponse
 from app.api.deps import get_current_user, verify_conversation_access
 from app.models.user import User
 
@@ -20,6 +20,7 @@ router = APIRouter(
 @router.post("/create", response_model=MessageResponse)
 async def send_message(
     conversation_id: int = Form(...),
+    operation: str = Form(...),
     content: Optional[str] = Form(None),
     audio: Optional[UploadFile] = File(None),
 
@@ -34,6 +35,7 @@ async def send_message(
     agent_reply = service.send_message(
         user_id=user.id,
         conversation_id=conversation_id,
+        operation=operation,
         user_text=content,
         audio_file=audio
     )

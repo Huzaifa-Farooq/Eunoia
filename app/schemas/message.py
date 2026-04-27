@@ -8,9 +8,16 @@ class AuthorType(str, Enum):
     AGENT = "agent"
 
 
+class MessageOperation(str, Enum):
+    MEMORIZE = "memorize"
+    RECALL = "recall"
+    SUMMARIZE = "summarize"
+
+
 class MessageCreateRequest(BaseModel):
     conversation_id: int
     content: str
+    operation: MessageOperation
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -33,6 +40,9 @@ class MessageResponse(BaseModel):
     embedding: MessageEmbeddingResponse | None = None
     created_at: datetime
     labels: str | None
+    action_date_start: datetime | None = None
+    action_date_end: datetime | None = None
+    action_date_source: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

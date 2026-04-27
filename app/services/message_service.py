@@ -1,5 +1,6 @@
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, UploadFile
+from datetime import date, datetime, time
 
 from app.core.logging import get_logger
 
@@ -10,9 +11,6 @@ from app.services.audio_file_service import AudioFileService
 from app.services.memory_service import MemoryService
 
 from app.models.message import Message, AuthorType, MessageType
-
-from app.ai.classifier import MessageClassifier
-from app.ai.agent import Agent
 
 from app.pipelines.query_parser.query_parser import parse_query
 
@@ -26,8 +24,6 @@ class MessageService:
         self.msg_repo = MessageRepository(db)
         self.audio_file_service = AudioFileService(db)
         self.memory_service = MemoryService(db)
-        self.classifier = MessageClassifier()
-        self.agent = Agent()
 
     def _save_user_message(
             self,
@@ -35,8 +31,11 @@ class MessageService:
             user_text: str,
             audio_file_id: int | None,
             audio_file: UploadFile | None,
-            intent: str | None,
+            operation: str,
             labels: list[str],
+            action_date_start: datetime | None = None,
+            action_date_end: datetime | None = None,
+            action_date_source: str | None = None,
         ) -> Message:
         return self.msg_repo.add_message(
             conversation_id=conversation_id,
@@ -44,8 +43,11 @@ class MessageService:
             content=user_text,
             audio_file_id=audio_file_id,
             message_type=MessageType.AUDIO if audio_file else MessageType.TEXT,
-            intent=intent,
+            intent=operation,
             labels=labels,
+            action_date_start=action_date_start,
+            action_date_end=action_date_end,
+            action_date_source=action_date_source,
         )
     
     def _save_agent_message(
@@ -55,7 +57,7 @@ class MessageService:
             content: str,
             referenced_user_message_ids: list[int] | None = None,
         ) -> Message:
-        msg = self.msg_repo.add_message(
+        return self.msg_repo.add_message(
             conversation_id=conversation_id,
             role=AuthorType.AGENT,
             content=content,
@@ -64,9 +66,37 @@ class MessageService:
             intent=None,
             labels=[],
             in_reply_to_message_id=user_message_id,
+            referenced_user_message_ids=referenced_user_message_ids,
         )
-        setattr(msg, "referenced_user_message_ids", referenced_user_message_ids)
-        return msg
+
+    def _normalize_operation(self, operation: str) -> str:
+        normalized = (operation or "").strip().lower()
+        if normalized not in {"memorize", "recall", "summarize"}:
+            raise HTTPException(
+                status_code=400,
+                detail="operation must be one of: memorize, recall, summarize",
+            )
+        return normalized
+
+    def _resolve_action_dates(
+            self,
+            parsed_date: dict,
+        ) -> tuple[datetime, datetime, str]:
+        if parsed_date.get("matched"):
+            date_from = parsed_date.get("date_from")
+            date_to = parsed_date.get("date_to")
+
+            from_value = date.fromisoformat(date_from) if date_from else datetime.utcnow().date()
+            to_value = date.fromisoformat(date_to) if date_to else from_value
+
+            return (
+                datetime.combine(from_value, time.min),
+                datetime.combine(to_value, time.max),
+                "extracted",
+            )
+
+        now = datetime.utcnow()
+        return now, now, "defaulted_current_date"
 
     def _build_summary_text(self, user_messages: list[Message], date_label: str | None = None) -> str:
         if not user_messages:
@@ -144,6 +174,7 @@ class MessageService:
             self, 
             conversation_id: int, 
             user_id: int, 
+            operation: str,
             user_text: str | None = None,
             audio_file: UploadFile | None = None,
         ) -> Message:
@@ -159,40 +190,54 @@ class MessageService:
             raise HTTPException(status_code=400, detail="Either text or audio input is required")
 
         audio_file_id = aud_obj.id if aud_obj else None
+        operation = self._normalize_operation(operation)
         parsed = parse_query(user_text)
-        intent = (parsed.get("intent") or "").lower()
-        if intent == "log":
-            intent = "memorize"
         parsed_date = parsed.get("date") or {}
         date_from = parsed_date.get("date_from") if parsed_date.get("matched") else None
         date_to = parsed_date.get("date_to") if parsed_date.get("matched") else None
         labels = parsed.get("labels") or []
 
-        logger.info(f"Parsed user query {user_text} with intent '{intent}', labels {labels}, date_from {date_from}, date_to {date_to}, labels {labels}")
+        action_date_start: datetime | None = None
+        action_date_end: datetime | None = None
+        action_date_source: str | None = None
+        if operation == "memorize":
+            action_date_start, action_date_end, action_date_source = self._resolve_action_dates(parsed_date)
+
+        logger.info(
+            "Parsed user query operation='{}' parser_intent='{}' labels={} date_from={} date_to={} action_date_source={}",
+            operation,
+            parsed.get("intent"),
+            labels,
+            date_from,
+            date_to,
+            action_date_source,
+        )
 
         user_msg = self._save_user_message(
             conversation_id=conversation_id,
             user_text=user_text,
             audio_file_id=audio_file_id,
             audio_file=audio_file,
-            intent=intent,
+            operation=operation,
             labels=labels,
+            action_date_start=action_date_start,
+            action_date_end=action_date_end,
+            action_date_source=action_date_source,
         )
 
-        # Always generate and store embedding metadata for user messages.
-        self.memory_service.add_memory(
-            memory_id=user_msg.id,
-            memory=user_text,
-        )
-
-        if intent == "memorize":
+        if operation == "memorize":
+            self.memory_service.add_memory(
+                memory_id=user_msg.id,
+                memory=user_text,
+            )
             return self._save_agent_message(
                 conversation_id=conversation_id,
                 user_message_id=user_msg.id,
                 content="I've noted that down.",
                 referenced_user_message_ids=None,
             )
-        elif intent == "summarize":
+
+        if operation == "summarize":
             summary_result = self.memory_service.summarize(
                 user_id=user_id,
                 conversation_id=conversation_id,
@@ -208,19 +253,19 @@ class MessageService:
                 content=summary_result["answer"],
                 referenced_user_message_ids=summary_result["referenced_user_message_ids"],
             )
-        elif intent == "recall":
-            recall_result = self.memory_service.recall(
-                user_id=user_id,
-                conversation_id=conversation_id,
-                query_text=user_text,
-                labels=labels,
-                date_from=date_from,
-                date_to=date_to,
-                exclude_message_ids=[user_msg.id],
-            )
-            return self._save_agent_message(
-                conversation_id=conversation_id,
-                user_message_id=user_msg.id,
-                content=recall_result["answer"],
-                referenced_user_message_ids=recall_result["referenced_user_message_ids"],
-            )
+
+        recall_result = self.memory_service.recall(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            query_text=user_text,
+            labels=labels,
+            date_from=date_from,
+            date_to=date_to,
+            exclude_message_ids=[user_msg.id],
+        )
+        return self._save_agent_message(
+            conversation_id=conversation_id,
+            user_message_id=user_msg.id,
+            content=recall_result["answer"],
+            referenced_user_message_ids=recall_result["referenced_user_message_ids"],
+        )
