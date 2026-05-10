@@ -1,0 +1,15 @@
+# docker-compose.yml
+services:
+  db:
+    image: pgvector/pgvector:pg16-trixie
+    environment:
+      POSTGRES_USER: eunoia
+      POSTGRES_PASSWORD: eunoia
+      POSTGRES_DB: eunoia_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  pgdata:
