@@ -44,7 +44,6 @@ packaging==25.0
 parso==0.8.5
 passlib==1.7.4
 pgvector==0.4.2
-pinecone==8.0.0
 pinecone-plugin-assistant==3.0.1
 pinecone-plugin-interface==0.0.7
 pluggy==1.6.0
