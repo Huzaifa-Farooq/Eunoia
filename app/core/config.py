@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     FILE_STORAGE_PATH: str
     LOG_LEVEL: str = "INFO"
     LOG_FILE_PATH: str = "logs/backend.log"
+    RUNPOD_API_KEY: str
+    RUNPOD_ENDPOINT_ID: str
+    RUNPOD_MODEL_NAME: str = "qwen/qwen2.5-7b-instruct"
 
     @property
     def DATABASE_URL(self) -> str:
