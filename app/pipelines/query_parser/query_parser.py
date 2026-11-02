@@ -2,7 +2,20 @@ import re
 from datetime import date, datetime, timedelta
 from calendar import monthrange
 from typing import Optional
+
 from app.ai.classifier import MessageClassifier
+from functools import partial
+from zoneinfo import ZoneInfo
+
+
+# APP_TIMEZONE = ZoneInfo("Asia/Karachi")
+
+_MONTH_RE = (
+    r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|"
+    r"nov(?:ember)?|dec(?:ember)?)"
+)
+_NUM_RE = r"(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
 
 
 MONTH_MAP: dict[str, int] = {
@@ -47,9 +60,68 @@ NUMBER_WORDS = {
     "eleven": 11, "twelve": 12,
 }
 
+_FUTURE_WORDS = re.compile(
+    r"\b(will|going to|gonna|need to|needs to|have to|has to|must|should|"
+    r"plan|plans|planning|planned|scheduled|upcoming|due|deadline|remind|"
+    r"coming up|do i have)\b",
+    re.IGNORECASE,
+)
+_PAST_WORDS = re.compile(
+    r"\b(was|were|had|did|went|met|saw|bought|watched|visited|called|told|said|"
+    r"got|took|finished|started|submitted|felt|stopped|paid|ate|ago)\b",
+    re.IGNORECASE,
+)
+
+
+def _infer_direction(text):
+    """'past' or 'future' (or None). Used to pick the year/day for dates that omit it."""
+    future = len(_FUTURE_WORDS.findall(text))
+    past = len(_PAST_WORDS.findall(text))
+    if future > past:
+        return "future"
+    if past > future:
+        return "past"
+    return None
+
+
+def _resolve_year(month, day, direction):
+    """Month+day with no year: pick the year that matches the direction."""
+    today = _today()
+    d = _build_date(today.year, month, day)
+    if d is None:
+        return None
+    if direction == "past" and d > today:
+        d = _build_date(today.year - 1, month, day) or d
+    elif direction == "future" and d < today:
+        d = _build_date(today.year + 1, month, day) or d
+    return d
+
+
+def _resolve_month(month, direction):
+    """Month with no year: (first_day, last_day) for the year that matches the direction."""
+    today = _today()
+    year = today.year
+    if direction == "past" and date(year, month, 1) > today:
+        year -= 1
+    elif direction == "future" and _month_end(date(year, month, 1)) < today:
+        year += 1
+    first = date(year, month, 1)
+    return first, _month_end(first)
+
+
+def _period_containing(d, unit):
+    if unit == "day":
+        return d, d
+    if unit == "week":
+        return _week_start(d), _week_end(d)
+    if unit == "month":
+        return _month_start(d), _month_end(d)
+    return _year_start(d), _year_end(d)
+
 
 def _today():
-    return date.today()
+    # return datetime.now(APP_TIMEZONE).date()
+    return datetime.now().date()
 
 
 def _word_to_num(token):
@@ -95,12 +167,6 @@ def _add_months(d, months: int):
 
 def _parse_month_token(token) :
     return MONTH_MAP.get(token.lower().rstrip("."))
-
-
-def _parse_day(token) :
-    """Parse day token like '8', '8th', '21st' -> int."""
-    token = re.sub(r"(st|nd|rd|th)$", "", token.strip())
-    return int(token) if token.isdigit() else None
 
 
 def _build_date(year: int, month: int, day: int) -> Optional[date]:
@@ -289,64 +355,43 @@ def _try_explicit_range(text) :
     return None
 
 
-def _try_named_month(text) :
+def _try_named_month(text, direction=None):
     """
-    February / February 2024 / Feb 2024  → whole month range
-    February 8                           → single day
-    February 8 2024
+    March 2025                -> whole month
+    March 15 / March 15, 2025 -> single day
+    in March / during May     -> whole month (needs a preposition, so the verb
+                                 'may' and similar words are not treated as months)
     """
-    today = _today()
-
-    # Month Year (4-digit) → whole month.  Must run BEFORE Month Day to avoid
-    # "October 2024" being parsed as "October 20" day.
-    pat_mon_year = re.compile(
-        r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
-        r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|"
-        r"nov(?:ember)?|dec(?:ember)?)"
-        r"\.?\s+(\d{4})\b",
-        re.IGNORECASE,
-    )
-    m = pat_mon_year.search(text)
+    # Month Year -> whole month (must run before Month Day)
+    m = re.search(r"\b" + _MONTH_RE + r"\.?\s+((?:19|20)\d{2})\b", text, re.IGNORECASE)
     if m:
-        mn = _parse_month_token(m.group(1))
-        yr = int(m.group(2))
-        df = _build_date(yr, mn, 1)
-        if df:
-            dt = _month_end(df)
-            return _result(m.group(0), df, dt, "whole month")
+        first = _build_date(int(m.group(2)), _parse_month_token(m.group(1)), 1)
+        if first:
+            return _result(m.group(0), first, _month_end(first), "whole month")
 
-    # Month Day [Year]  (1-2 digit day, optional 4-digit year)
-    pat_day = re.compile(
-        r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
-        r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|"
-        r"nov(?:ember)?|dec(?:ember)?)"
-        r"\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:\s+(\d{4}))?",
-        re.IGNORECASE,
+    # Month Day [, Year]
+    m = re.search(
+        r"\b" + _MONTH_RE + r"\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+((?:19|20)\d{2}))?",
+        text, re.IGNORECASE,
     )
-    m = pat_day.search(text)
     if m:
-        mn  = _parse_month_token(m.group(1))
+        month = _parse_month_token(m.group(1))
         day = int(m.group(2))
-        yr  = int(m.group(3)) if m.group(3) else today.year
-        d   = _build_date(yr, mn, day)
+        if m.group(3):
+            d = _build_date(int(m.group(3)), month, day)
+        else:
+            d = _resolve_year(month, day, direction)
         if d:
             return _result(m.group(0), d, d, "specific date", is_range=False)
 
-    # Month only (no year, no day) → whole month this year
-    pat_mon = re.compile(
-        r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
-        r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|"
-        r"nov(?:ember)?|dec(?:ember)?)"
-        r"\.?\b",
-        re.IGNORECASE,
+    # Month only: requires a preposition in front
+    m = re.search(
+        r"\b(?:in|during|since|until|till|by|from|of|early|late|mid)\s+" + _MONTH_RE + r"\b",
+        text, re.IGNORECASE,
     )
-    m = pat_mon.search(text)
     if m:
-        mn = _parse_month_token(m.group(1))
-        df = _build_date(today.year, mn, 1)
-        dt = _month_end(df)
-        if df:
-            return _result(m.group(0), df, dt, "whole month")
+        first, last = _resolve_month(_parse_month_token(m.group(1)), direction)
+        return _result(m.group(0), first, last, "whole month")
 
     return None
 
@@ -393,39 +438,131 @@ def _try_specific_weekday(text) :
     elif direction == "next":
         if diff <= 0:
             diff += 7
-    # "this" → nearest occurrence in current week
+    # "this" -> nearest occurrence in current week
     d = today + timedelta(days=diff)
     return _result(m.group(0), d, d, f"{direction} {m.group(2)}", is_range=False)
 
 
+def _try_weekend(text):
+    """last weekend / this weekend / next weekend  (Saturday + Sunday)"""
+    m = re.search(r"\b(last|this|next)\s+weekend\b", text, re.IGNORECASE)
+    if not m:
+        return None
+    which = m.group(1).lower()
+    saturday = _week_start(_today()) + timedelta(days=5)
+    start = saturday + timedelta(days={"last": -7, "this": 0, "next": 7}[which])
+    return _result(m.group(0), start, start + timedelta(days=1), f"{which} weekend")
+
+
+def _try_ago(text):
+    """3 days ago / two weeks ago / 2 months ago / a year ago"""
+    m = re.search(r"\b" + _NUM_RE + r"\s+(day|week|month|year)s?\s+ago\b", text, re.IGNORECASE)
+    if not m:
+        return None
+    n = _word_to_num(m.group(1)) or 1
+    unit = m.group(2).lower()
+    today = _today()
+    if unit == "day":
+        target = today - timedelta(days=n)
+    elif unit == "week":
+        target = today - timedelta(weeks=n)
+    elif unit == "month":
+        target = _add_months(today, -n)
+    else:
+        target = _add_months(today, -12 * n)
+    start, end = _period_containing(target, unit)
+    return _result(m.group(0), start, end, f"{n} {unit}(s) ago", is_range=(unit != "day"))
+
+
+def _try_in_n_units(text):
+    """in 3 days / in two weeks / in a month"""
+    m = re.search(r"\bin\s+" + _NUM_RE + r"\s+(day|week|month|year)s?\b", text, re.IGNORECASE)
+    if not m:
+        return None
+    n = _word_to_num(m.group(1)) or 1
+    unit = m.group(2).lower()
+    today = _today()
+    if unit == "day":
+        target = today + timedelta(days=n)
+    elif unit == "week":
+        target = today + timedelta(weeks=n)
+    elif unit == "month":
+        target = _add_months(today, n)
+    else:
+        target = _add_months(today, 12 * n)
+    start, end = _period_containing(target, unit)
+    return _result(m.group(0), start, end, f"in {n} {unit}(s)", is_range=(unit != "day"))
+
+
+def _try_bare_weekday(text, direction=None):
+    """
+    'on Friday', 'Friday at 4 pm'. Full singular names only, so recurring habits
+    like 'on Mondays' are NOT dated. Always a different day than today.
+    """
+    m = re.search(
+        r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
+        text, re.IGNORECASE,
+    )
+    if not m:
+        return None
+    target = WEEKDAY_MAP[m.group(1).lower()]
+    today = _today()
+    if direction == "past":
+        delta = -((today.weekday() - target) % 7 or 7)
+    else:  # future, or unknown: look ahead
+        delta = (target - today.weekday()) % 7 or 7
+    d = today + timedelta(days=delta)
+    return _result(m.group(0), d, d, m.group(1).lower(), is_range=False)
+
+
+def _try_day_month(text, direction=None):
+    """8 February / 8th of February 2025 / 15 Mar, 2025  (day first)"""
+    m = re.search(
+        r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MONTH_RE
+        + r"\b\.?(?:,?\s+((?:19|20)\d{2}))?",
+        text, re.IGNORECASE,
+    )
+    if not m:
+        return None
+    day = int(m.group(1))
+    month = _parse_month_token(m.group(2))
+    if m.group(3):
+        d = _build_date(int(m.group(3)), month, day)
+    else:
+        d = _resolve_year(month, day, direction)
+    if not d:
+        return None
+    return _result(m.group(0), d, d, "specific date", is_range=False)
+
+
+def _try_year_only(text):
+    """in 2024 / during 2023"""
+    m = re.search(r"\b(?:in|during|of)\s+((?:19|20)\d{2})\b", text, re.IGNORECASE)
+    if not m:
+        return None
+    year = int(m.group(1))
+    return _result(m.group(0), date(year, 1, 1), date(year, 12, 31), "whole year")
+
 # ── main pipeline ─────────────────────────────────────────────────────────────
 
-# Priority order matters: more specific patterns before general ones
-HANDLERS = [
-    _try_explicit_range,       # "Feb 8 to Sep 29"   — must run before named_month
-    _try_last_n_units,         # "last 2 months"
-    _try_next_n_units,         # "next 3 weeks"
-    _try_singular_relative,    # "yesterday", "next month"
-    _try_specific_weekday,     # "last Monday"
-    _try_iso_date,             # "2025-04-18"
-    _try_named_month,          # "February 8" or "February 2024"
-]
-
-
 def extract_date_range(text) -> dict:
-    """
-    Main entry point.
-
-    Returns a dict with keys:
-      raw_match  : the matched substring
-      label      : human-readable description
-      date_from  : ISO date string  (start of range)
-      date_to    : ISO date string  (end of range)
-      is_range   : True if a period, False if a single day
-      is_future  : True if date_from is after today
-      matched    : True if any date expression was found
-    """
-    for handler in HANDLERS:
+    direction = _infer_direction(text)
+    handlers = [
+        _try_explicit_range,
+        _try_last_n_units,
+        _try_next_n_units,
+        _try_ago,
+        _try_in_n_units,
+        _try_weekend,
+        _try_singular_relative,
+        _try_specific_weekday,
+        partial(_try_bare_weekday, direction=direction),
+        _try_iso_date,
+        partial(_try_day_month, direction=direction),
+        partial(_try_named_month, direction=direction),
+        _try_year_only,
+    ]
+    for handler in handlers:
         result = handler(text)
         if result:
             result["matched"] = True
@@ -443,10 +580,6 @@ def extract_date_range(text) -> dict:
 
 
 def extract_topic_keywords(text):
-    """
-    Lightweight keyword extractor using stopword removal + noun heuristics.
-    No spaCy required. Good enough for M4 recall queries.
-    """
     STOPWORDS = {
         "what", "did", "i", "say", "about", "when", "was", "is", "are", "do",
         "did", "have", "has", "tell", "me", "my", "the", "a", "an", "in",
@@ -462,12 +595,7 @@ def extract_topic_keywords(text):
     tokens  = cleaned.split()
     keywords = [t for t in tokens if t not in STOPWORDS and len(t) > 2 and not t.isdigit()]
     # Deduplicate while preserving order
-    seen = set()
-    result = []
-    for kw in keywords:
-        if kw not in seen:
-            seen.add(kw)
-            result.append(kw)
+    result = list(dict.fromkeys(keywords).keys())
     return result
 
 
