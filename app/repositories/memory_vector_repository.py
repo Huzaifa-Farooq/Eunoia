@@ -1,5 +1,7 @@
+import re
 from datetime import date, datetime, time
-
+ 
+from sqlalchemy import func, literal_column
 from sqlalchemy.orm import Session
 
 from app.models.conversation import Conversation
@@ -54,26 +56,8 @@ class MessageEmbeddingRepository:
         if intent is not None:
             query = query.filter(Message.intent == intent)
 
-        # TODO: avoid labels. Instead use it in scoring
-        # labels = filters.labels
-        # if labels:
-        #     query = query.filter(Message.labels.ilike(f"%{labels}%"))
-
-        created_date_range = filters.created_date_range
-        if created_date_range:
-            from_value = created_date_range.date_from
-            to_value = created_date_range.date_to
-            if from_value:
-                if isinstance(from_value, str):
-                    from_value = datetime.combine(date.fromisoformat(from_value), time.min)
-                query = query.filter(Message.created_at >= from_value)
-            if to_value:
-                if isinstance(to_value, str):
-                    to_value = datetime.combine(date.fromisoformat(to_value), time.max)
-                query = query.filter(Message.created_at <= to_value)
-
-        action_date_range = filters.action_date_range
-        if action_date_range:
+        # (action date overlaps the window) OR (created_at falls inside the window)
+        if action_date_range := filters.action_date_range:
             from_value = action_date_range.date_from
             to_value = action_date_range.date_to
 
@@ -88,6 +72,18 @@ class MessageEmbeddingRepository:
                 if isinstance(to_value, str):
                     to_value = datetime.combine(date.fromisoformat(to_value), time.max)
                 query = query.filter(Message.action_date_start <= to_value)
+
+        elif created_date_range := filters.created_date_range:
+            from_value = created_date_range.date_from
+            to_value = created_date_range.date_to
+            if from_value:
+                if isinstance(from_value, str):
+                    from_value = datetime.combine(date.fromisoformat(from_value), time.min)
+                query = query.filter(Message.created_at >= from_value)
+            if to_value:
+                if isinstance(to_value, str):
+                    to_value = datetime.combine(date.fromisoformat(to_value), time.max)
+                query = query.filter(Message.created_at <= to_value)
 
         return query
 
@@ -155,3 +151,77 @@ class MessageEmbeddingRepository:
             )
 
         return {"matches": matches}
+
+    def query_lexical(
+            self,
+            query_text: str,
+            top_k: int = 30,
+            filters: MemoryQueryFilters | None = None,
+        ) -> dict:
+        """Keyword (PostgreSQL full-text) retrieval, ranked with ts_rank_cd."""
+        or_query = self._to_or_query(query_text)
+        if not or_query:
+            return {"matches": []}
+ 
+        # ::regconfig keeps the expression identical to the GIN index
+        # (and works with drivers that bind parameters server-side).
+        config = literal_column("'english'::regconfig")
+        tsv = func.to_tsvector(config, Message.content)
+        tsq = func.to_tsquery(config, or_query)
+        rank = func.ts_rank_cd(tsv, tsq)
+ 
+        rows = (
+            self._base_query(filters)
+            .filter(tsv.op("@@")(tsq))
+            .add_columns(rank.label("rank"))
+            .order_by(rank.desc())
+            .limit(top_k)
+            .all()
+        )
+ 
+        return {
+            "matches": [
+                self._to_match(memory, message, owner_user_id)
+                for memory, message, owner_user_id, _ in rows
+            ]
+        }
+
+    def _base_query(self, filters: MemoryQueryFilters | None):
+        """Shared join + filters so dense and lexical paths behave identically."""
+        query = (
+            self.db.query(MessageEmbedding, Message, Conversation.user_id.label("owner_user_id"))
+            .join(Message, Message.id == MessageEmbedding.message_id)
+            .join(Conversation, Conversation.id == Message.conversation_id)
+        )
+        query = self._apply_filters(query, filters)
+        return self._apply_exclusions(query, filters)
+ 
+    @staticmethod
+    def _to_match(memory, message, owner_user_id, distance: float | None = None) -> dict:
+        return {
+            "id": str(memory.message_id),
+            "score": distance,
+            "similarity": None if distance is None else 1.0 - float(distance),
+            "metadata": {
+                "user_id": owner_user_id,
+                "conversation_id": message.conversation_id,
+                "created_at": message.created_at.isoformat(),
+                "action_date_start": message.action_date_start.isoformat() if message.action_date_start else None,
+                "action_date_end": message.action_date_end.isoformat() if message.action_date_end else None,
+                "action_date_source": message.action_date_source,
+                "labels": message.labels or "",
+                "memory_text": message.content,
+            },
+        }
+ 
+    @staticmethod
+    def _to_or_query(text: str) -> str:
+        """
+        Build a safe tsquery with OR semantics.
+        Natural-language questions rarely contain only words that all appear in a
+        memory, so the default AND semantics are too strict. Keeping only
+        [a-z0-9] tokens also prevents tsquery syntax injection.
+        """
+        tokens = re.findall(r"[a-z0-9]+", (text or "").lower())
+        return " | ".join(dict.fromkeys(tokens))
+ 
