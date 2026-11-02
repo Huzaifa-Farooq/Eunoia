@@ -82,21 +82,18 @@ class MessageService:
             self,
             parsed_date: dict,
         ) -> tuple[datetime, datetime, str]:
-        if parsed_date.get("matched"):
-            date_from = parsed_date.get("date_from")
-            date_to = parsed_date.get("date_to")
+        if not parsed_date.get("matched"):
+            return None, None, None   # event date unknown: store NULL, not "now"
 
-            from_value = date.fromisoformat(date_from) if date_from else datetime.utcnow().date()
-            to_value = date.fromisoformat(date_to) if date_to else from_value
-
-            return (
-                datetime.combine(from_value, time.min),
-                datetime.combine(to_value, time.max),
-                "extracted",
-            )
-
-        now = datetime.utcnow()
-        return now, now, "defaulted_current_date"
+        date_from = parsed_date.get("date_from")
+        date_to = parsed_date.get("date_to")
+        from_value = date.fromisoformat(date_from) if date_from else datetime.utcnow().date()
+        to_value = date.fromisoformat(date_to) if date_to else from_value
+        return (
+            datetime.combine(from_value, time.min),
+            datetime.combine(to_value, time.max),
+            "extracted",
+        )
 
     def _build_summary_text(self, user_messages: list[Message], date_label: str | None = None) -> str:
         if not user_messages:
