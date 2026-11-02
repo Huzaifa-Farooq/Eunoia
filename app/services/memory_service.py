@@ -1,10 +1,63 @@
+import re
+
 from sqlalchemy.orm import Session
 
 from app.ai.embeddings import Embeddings
 from app.ai.reranker import MemoryReranker
+from app.core.logging import get_logger
 from app.repositories.memory_vector_repository import MessageEmbeddingRepository
 from app.models.message import AuthorType
 from app.schemas.memory import DateRangeFilter, MemoryQueryFilters
+from app.services.response_generator_service import ResponseGenerator
+
+logger = get_logger(__name__)
+
+# Tunable settings
+CANDIDATES_PER_PATH = 30      # candidates pulled from EACH path (dense / lexical)
+RRF_K = 60                    # standard Reciprocal Rank Fusion constant
+MIN_PRIMARY_MATCHES = 3       # below this, the created_at date fallback also runs
+
+# Cross-encoder (ms-marco) scores are raw logits: > 0 is usually "relevant".
+# Log the scores for real queries, then tune these.
+RECALL_RERANK_MIN = -9.0
+SUMMARY_RERANK_MIN = -10.5
+RECALL_MAX_RESULTS = 8
+SUMMARY_MAX_RESULTS = 20
+
+_MONTHS = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+_WEEKDAYS = r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+
+_DATE_PATTERNS = [
+    r"\b(?:last|this|next|past|previous)\s+(?:week|weekend|month|year|" + _WEEKDAYS + r")\b",
+    r"\b(?:today|yesterday|tomorrow|tonight)\b",
+    r"\b\d+\s+(?:days?|weeks?|months?|years?)\s+ago\b",
+    r"\b" + _MONTHS + r"\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?\b",
+    r"\b\d{1,2}(?:st|nd|rd|th)?\s+" + _MONTHS + r"(?:,?\s+\d{4})?\b",
+    r"\b(?:in|during|since|from|on)\s+" + _MONTHS + r"\b",
+    r"\b\d{4}-\d{2}-\d{2}\b",
+]
+
+_FILLER_PATTERNS = [
+    r"\bwhat (?:did|do|have) i (?:say|said|tell|told|mention|mentioned|note|noted|share|shared)(?: you| to you)?(?: about)?\b",
+    r"\bdo you (?:remember|recall)(?: what| when| anything about)?\b",
+    r"\b(?:can|could) you (?:please )?(?:remind me(?: about)?|tell me(?: about)?|recall|summari[sz]e)\b",
+    r"\b(?:please )?(?:remind me(?: about)?|tell me(?: about)?|summari[sz]e)\b",
+]
+
+
+def clean_query(text: str) -> str:
+    """
+    Strip date phrases and recall filler ("what did I say about ...") so the
+    embedding, keyword search and reranker see only the topical words.
+    The original text is still what the LLM answers.
+    """
+    cleaned = (text or "").lower()
+    for pattern in _DATE_PATTERNS + _FILLER_PATTERNS:
+        cleaned = re.sub(pattern, " ", cleaned)
+    cleaned = re.sub(r"[?!.,;:]+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    # If cleaning removed everything meaningful, fall back to the original text.
+    return cleaned if len(cleaned) >= 2 else (text or "").strip()
 
 
 class MemoryService:
@@ -13,60 +66,36 @@ class MemoryService:
         self.reranker = MemoryReranker()
         self.repository = MessageEmbeddingRepository(db)
 
-    def _rerank_matches(self, query_text: str, matches: list[dict]) -> list[dict]:
-        if not matches:
-            return matches
-        return self.reranker.rerank(query_text=query_text, matches=matches)
-
     def is_memorable(self, message: str) -> bool:
         if not message:
             return False
 
         text = message.strip().lower()
-
-        if len(text) < 8:
+        if len(text) < 3:
             return False
 
         to_skip = {
             "ok", "okay", "yes", "no", "thanks", "thank you",
-            "hmm", "lol", "great", "fine"
+            "hmm", "lol", "great", "fine",
         }
+        return text not in to_skip
 
-        if text in to_skip:
-            return False
-
-        words = text.split()
-        if len(words) < 3:
-            return False
-
-        return True
-
-    def add_memory(self, memory_id: int, memory: str):
+    def add_memory(self, memory_id: int, memory: str) -> bool:
+        """Returns True if the memory was stored, False if it was skipped."""
         if not self.is_memorable(memory):
-            return
+            return False
 
         vector = self.embedder.embed_text(memory)
-        self.repository.upsert_memory(
-            message_id=memory_id,
-            embedding=vector,
-        )
+        self.repository.upsert_memory(message_id=memory_id, embedding=vector)
+        return True
 
-    def query_memories(
-            self,
-            query: str,
-            top_k: int = 5,
-            filters: MemoryQueryFilters | None = None,
-        ) -> list[dict]:
-        vector = self.embedder.embed_text(query)
-        results = self.repository.query_memories(vector, top_k=top_k, filters=filters)
-        return results['matches']
+    def delete_memory(self, memory_id: int):
+        self.repository.delete_memory(memory_id)
 
     def _build_query_filters(
             self,
             user_id: int,
             conversation_id: int,
-            labels: list[str] | None = None,
-            min_similarity: float | None = None,
             created_date_from: str | None = None,
             created_date_to: str | None = None,
             action_date_from: str | None = None,
@@ -79,144 +108,243 @@ class MemoryService:
             conversation_id=conversation_id,
             author_type=AuthorType.USER,
             intent="memorize",
-            min_similarity=min_similarity,
-            labels=", ".join(labels) if labels else None,
+            min_similarity=None,   # no cosine cutoff: the reranker decides relevance
+            labels=None,           # labels are not a hard filter anymore
             created_date_range=DateRangeFilter(date_from=created_date_from, date_to=created_date_to),
             action_date_range=DateRangeFilter(date_from=action_date_from, date_to=action_date_to),
             excluded_message_ids=exclude_message_ids or [],
             excluded_conversation_ids=exclude_conversation_ids or [],
         )
 
-    def _query_with_similarity_stages(
+    @staticmethod
+    def _rrf(dense: list[dict], lexical: list[dict]) -> list[dict]:
+        """Reciprocal Rank Fusion: merge two ranked lists without comparing raw scores."""
+        fused_scores: dict[str, float] = {}
+        merged: dict[str, dict] = {}
+
+        for source, results in (("dense", dense), ("lexical", lexical)):
+            for rank, match in enumerate(results):
+                mid = match["id"]
+                fused_scores[mid] = fused_scores.get(mid, 0.0) + 1.0 / (RRF_K + rank + 1)
+                if mid not in merged:
+                    merged[mid] = {**match, "sources": [source]}
+                else:
+                    merged[mid]["sources"].append(source)
+                    # Prefer the dense copy: it carries cosine "similarity".
+                    if match.get("similarity") is not None:
+                        merged[mid]["similarity"] = match["similarity"]
+                        merged[mid]["score"] = match["score"]
+
+        ordered = sorted(fused_scores, key=fused_scores.get, reverse=True)
+        for mid in ordered:
+            merged[mid]["rrf_score"] = fused_scores[mid]
+        return [merged[mid] for mid in ordered]
+
+    def _hybrid_search(
             self,
+            search_text: str,
+            filters: MemoryQueryFilters,
+            top_k: int,
+        ) -> list[dict]:
+        vector = self.embedder.embed_text(search_text)
+        dense = self.repository.query_memories(
+            vector, top_k=CANDIDATES_PER_PATH, filters=filters
+        )["matches"]
+        lexical = self.repository.query_lexical(
+            search_text, top_k=CANDIDATES_PER_PATH, filters=filters
+        )["matches"]
+
+        fused = self._rrf(dense, lexical)
+        logger.info(
+            "Hybrid search text='{}' dense={} lexical={} fused={}",
+            search_text, len(dense), len(lexical), len(fused),
+        )
+        return fused[:top_k]
+
+    def _search(
+            self,
+            search_text: str,
             user_id: int,
             conversation_id: int,
-            query_text: str,
-            labels: list[str] | None = None,
-            min_similarity: float | None = None,
+            top_k: int,
+            exclude_message_ids: list[int] | None = None,
+            exclude_conversation_ids: list[int] | None = None,
             created_date_from: str | None = None,
             created_date_to: str | None = None,
             action_date_from: str | None = None,
             action_date_to: str | None = None,
-            exclude_message_ids: list[int] | None = None,
-            exclude_conversation_ids: list[int] | None = None,
-            top_k: int = 20,
-        ) -> tuple[list[dict], str]:
-        stages = [(min_similarity, "strict")]
-        if min_similarity is not None:
-            stages.append((max(min_similarity - 0.15, 0.25), "relaxed"))
-            stages.append((None, "no_threshold"))
-
-        for stage_similarity, stage_name in stages:
-            filters = self._build_query_filters(
-                user_id=user_id,
-                conversation_id=conversation_id,
-                labels=labels,
-                min_similarity=stage_similarity,
-                created_date_from=created_date_from,
-                created_date_to=created_date_to,
-                action_date_from=action_date_from,
-                action_date_to=action_date_to,
-                exclude_message_ids=exclude_message_ids,
-                exclude_conversation_ids=exclude_conversation_ids,
-            )
-            matches = self.query_memories(query=query_text, top_k=top_k, filters=filters)
-            if matches:
-                return matches, stage_name
-
-        return [], "none"
+        ) -> list[dict]:
+        filters = self._build_query_filters(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            created_date_from=created_date_from,
+            created_date_to=created_date_to,
+            action_date_from=action_date_from,
+            action_date_to=action_date_to,
+            exclude_message_ids=exclude_message_ids,
+            exclude_conversation_ids=exclude_conversation_ids,
+        )
+        return self._hybrid_search(search_text, filters, top_k)
 
     def _query_relevant_memories(
             self,
             user_id: int,
             conversation_id: int,
-            query_text: str,
-            labels: list[str] | None = None,
-            min_similarity: float | None = None,
+            search_text: str,
             date_from: str | None = None,
             date_to: str | None = None,
             exclude_message_ids: list[int] | None = None,
             exclude_conversation_ids: list[int] | None = None,
-            top_k: int = 20,
+            top_k: int = 30,
         ) -> dict:
-        if date_from or date_to:
-            matches, stage = self._query_with_similarity_stages(
-                user_id=user_id,
-                conversation_id=conversation_id,
-                query_text=query_text,
-                labels=labels,
-                min_similarity=min_similarity,
-                action_date_from=date_from,
-                action_date_to=date_to,
-                exclude_message_ids=exclude_message_ids,
-                exclude_conversation_ids=exclude_conversation_ids,
-                top_k=top_k,
-            )
-            min_primary_matches = min(3, top_k)
-            if len(matches) >= min_primary_matches:
-                return {
-                    "matches": matches,
-                    "date_filter_used": "action_date",
-                    "retrieval_stage": stage,
-                }
-
-            fallback_matches, fallback_stage = self._query_with_similarity_stages(
-                user_id=user_id,
-                conversation_id=conversation_id,
-                query_text=query_text,
-                labels=labels,
-                min_similarity=min_similarity,
-                created_date_from=date_from,
-                created_date_to=date_to,
-                exclude_message_ids=exclude_message_ids,
-                exclude_conversation_ids=exclude_conversation_ids,
-                top_k=top_k,
-            )
-
-            if matches and fallback_matches:
-                merged_matches = matches.copy()
-                seen_ids = {match.get("id") for match in merged_matches}
-                for fallback in fallback_matches:
-                    if fallback.get("id") in seen_ids:
-                        continue
-                    merged_matches.append(fallback)
-                    seen_ids.add(fallback.get("id"))
-                    if len(merged_matches) >= top_k:
-                        break
-
-                return {
-                    "matches": merged_matches[:top_k],
-                    "date_filter_used": "action_date_with_created_at_fallback",
-                    "retrieval_stage": f"{stage}+{fallback_stage}",
-                }
-
-            if matches:
-                return {
-                    "matches": matches,
-                    "date_filter_used": "action_date",
-                    "retrieval_stage": stage,
-                }
-
-            return {
-                "matches": fallback_matches,
-                "date_filter_used": "created_at_fallback",
-                "retrieval_stage": fallback_stage,
-            }
-
-        matches, stage = self._query_with_similarity_stages(
+        """
+        Date strategy (hard SQL filters, widening step by step):
+          1. action date window
+          2. + created_at window (if step 1 gave < MIN_PRIMARY_MATCHES)
+          3. no date at all (if still nothing) -> flagged via date_fallback
+        """
+        common = dict(
+            search_text=search_text,
             user_id=user_id,
             conversation_id=conversation_id,
-            query_text=query_text,
-            labels=labels,
-            min_similarity=min_similarity,
+            top_k=top_k,
+            exclude_message_ids=exclude_message_ids,
+            exclude_conversation_ids=exclude_conversation_ids,
+        )
+
+        if not (date_from or date_to):
+            return {
+                "matches": self._search(**common),
+                "date_filter_used": "none",
+                "date_fallback": False,
+            }
+
+        primary = self._search(**common, action_date_from=date_from, action_date_to=date_to)
+        if len(primary) >= MIN_PRIMARY_MATCHES:
+            return {"matches": primary, "date_filter_used": "action_date", "date_fallback": False}
+
+        by_created = self._search(**common, created_date_from=date_from, created_date_to=date_to)
+
+        merged = list(primary)
+        seen = {m["id"] for m in merged}
+        for match in by_created:
+            if match["id"] not in seen:
+                merged.append(match)
+                seen.add(match["id"])
+        merged = merged[:top_k]
+
+        if merged:
+            used = "action_date_with_created_at_fallback" if primary else "created_at_fallback"
+            return {"matches": merged, "date_filter_used": used, "date_fallback": False}
+
+        # Nothing in the requested window: search everything, but tell the user.
+        open_matches = self._search(**common)
+        return {
+            "matches": open_matches,
+            "date_filter_used": "no_date_fallback" if open_matches else "none_found",
+            "date_fallback": bool(open_matches),
+        }
+
+    def _rerank_and_trim(
+            self,
+            rerank_text: str,
+            matches: list[dict],
+            min_score: float,
+            max_results: int,
+        ) -> list[dict]:
+        if not matches:
+            return []
+
+        ranked = self.reranker.rerank(query_text=rerank_text, matches=matches)
+
+        for m in ranked[:15]:
+            logger.info(
+                "candidate id={} sources={} rrf={:.4f} sim={} rerank={:.3f} text='{}'",
+                m.get("id"),
+                m.get("sources"),
+                m.get("rrf_score", 0.0),
+                None if m.get("similarity") is None else round(m["similarity"], 3),
+                m["rerank"]["cross_encoder_score"],
+                (m["metadata"].get("memory_text") or "")[:60],
+            )
+
+        kept = [m for m in ranked if m["rerank"]["cross_encoder_score"] > min_score]
+        return kept[:max_results]
+
+    def _run(
+            self,
+            mode: str,
+            user_id: int,
+            conversation_id: int,
+            query_text: str,
+            date_from: str | None,
+            date_to: str | None,
+            exclude_message_ids: list[int] | None,
+            exclude_conversation_ids: list[int] | None,
+            top_k: int,
+        ) -> dict:
+        search_text = clean_query(query_text)
+        logger.info("{} original='{}' cleaned='{}'", mode, query_text, search_text)
+
+        retrieval = self._query_relevant_memories(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            search_text=search_text,
+            date_from=date_from,
+            date_to=date_to,
             exclude_message_ids=exclude_message_ids,
             exclude_conversation_ids=exclude_conversation_ids,
             top_k=top_k,
         )
+
+        if mode == "recall":
+            min_score, max_results = RECALL_RERANK_MIN, RECALL_MAX_RESULTS
+            not_found = "I could not find relevant memories for that query."
+        else:
+            min_score, max_results = SUMMARY_RERANK_MIN, SUMMARY_MAX_RESULTS
+            not_found = "I could not find enough memories to build a summary for that request."
+
+        matches = self._rerank_and_trim(search_text, retrieval["matches"], min_score, max_results)
+
+        diagnostics = {
+            "date_filter_used": retrieval["date_filter_used"],
+            "retrieval_stage": "hybrid",
+            "candidates": len(retrieval["matches"]),
+            "kept_after_rerank": len(matches),
+            "reranker": "cross_encoder",
+        }
+
+        if not matches:
+            return {
+                "answer": not_found,
+                "referenced_user_message_ids": [],
+                "retrieval_diagnostics": diagnostics,
+            }
+
+        lines = [
+            f"- ({(m['metadata'].get('created_at') or '')[:10]}) {m['metadata'].get('memory_text') or ''}"
+            for m in matches
+        ]
+
+        ai_answer = None
+        try:
+            # The LLM gets the ORIGINAL question, not the cleaned one.
+            ai_answer = ResponseGenerator().generate_answer(
+                query_text=query_text, matches=matches, mode=mode
+            )
+        except Exception:
+            logger.exception("ResponseGenerator failed; falling back to raw listing")
+
+        header = "Here is what I recalled:" if mode == "recall" else "Here is a combined view of the most relevant memories:"
+        answer = ai_answer or (header + "\n" + "\n".join(lines))
+
+        if retrieval["date_fallback"]:
+            answer = "I found nothing from that time window, but here is something related:\n\n" + answer
+
         return {
-            "matches": matches,
-            "date_filter_used": "none",
-            "retrieval_stage": stage,
+            "answer": answer,
+            "referenced_user_message_ids": [int(m["id"]) for m in matches],
+            "retrieval_diagnostics": diagnostics,
         }
 
     def recall(
@@ -224,115 +352,33 @@ class MemoryService:
             user_id: int,
             conversation_id: int,
             query_text: str,
-            labels: list[str] | None = None,
-            min_similarity: float = 0.5,
+            labels: list[str] | None = None,        # kept for compatibility, unused
+            min_similarity: float | None = None,    # kept for compatibility, unused
             date_from: str | None = None,
             date_to: str | None = None,
             exclude_message_ids: list[int] | None = None,
             exclude_conversation_ids: list[int] | None = None,
-            top_k: int = 20,
+            top_k: int = 30,
         ) -> dict:
-        retrieval = self._query_relevant_memories(
-            user_id=user_id,
-            conversation_id=conversation_id,
-            query_text=query_text,
-            labels=labels,
-            min_similarity=min_similarity,
-            date_from=date_from,
-            date_to=date_to,
-            exclude_message_ids=exclude_message_ids,
-            exclude_conversation_ids=exclude_conversation_ids,
-            top_k=top_k,
+        return self._run(
+            "recall", user_id, conversation_id, query_text,
+            date_from, date_to, exclude_message_ids, exclude_conversation_ids, top_k,
         )
-        matches = self._rerank_matches(query_text=query_text, matches=retrieval["matches"])
-
-        if not matches:
-            return {
-                "answer": "I could not find relevant memories for that query in the selected time window.",
-                "referenced_user_message_ids": [],
-                "retrieval_diagnostics": {
-                    "date_filter_used": retrieval["date_filter_used"],
-                    "retrieval_stage": retrieval["retrieval_stage"],
-                    "reranked": True,
-                    "reranker": "cross_encoder",
-                },
-            }
-
-        preview_lines = [
-            f"- ({(match.get('metadata') or {}).get('created_at', '')[:10]}) {(match.get('metadata') or {}).get('memory_text', '')}"
-            for match in matches[:top_k]
-        ]
-
-        return {
-            "answer": "Here is what I recalled:\n" + "\n".join(preview_lines),
-            "referenced_user_message_ids": [int(match.get("id")) for match in matches[:top_k]],
-            "retrieval_diagnostics": {
-                "date_filter_used": retrieval["date_filter_used"],
-                "retrieval_stage": retrieval["retrieval_stage"],
-                "reranked": True,
-                "reranker": "cross_encoder",
-            },
-        }
 
     def summarize(
             self,
             user_id: int,
             conversation_id: int,
             query_text: str,
-            labels: list[str] | None = None,
-            min_similarity: float = 0.5,
+            labels: list[str] | None = None,        # kept for compatibility, unused
+            min_similarity: float | None = None,    # kept for compatibility, unused
             date_from: str | None = None,
             date_to: str | None = None,
             exclude_message_ids: list[int] | None = None,
             exclude_conversation_ids: list[int] | None = None,
             top_k: int = 50,
         ) -> dict:
-        retrieval = self._query_relevant_memories(
-            user_id=user_id,
-            conversation_id=conversation_id,
-            query_text=query_text,
-            labels=labels,
-            min_similarity=min_similarity,
-            date_from=date_from,
-            date_to=date_to,
-            exclude_message_ids=exclude_message_ids,
-            exclude_conversation_ids=exclude_conversation_ids,
-            top_k=top_k,
+        return self._run(
+            "summarize", user_id, conversation_id, query_text,
+            date_from, date_to, exclude_message_ids, exclude_conversation_ids, top_k,
         )
-        matches = self._rerank_matches(query_text=query_text, matches=retrieval["matches"])
-
-        if not matches:
-            return {
-                "answer": "I could not find enough memories to build a summary for that request.",
-                "referenced_user_message_ids": [],
-                "retrieval_diagnostics": {
-                    "date_filter_used": retrieval["date_filter_used"],
-                    "retrieval_stage": retrieval["retrieval_stage"],
-                    "reranked": True,
-                    "reranker": "cross_encoder",
-                },
-            }
-
-        combined_lines = []
-        referenced_ids: list[int] = []
-        for match in matches[:top_k]:
-            metadata = match.get("metadata") or {}
-            message_text = metadata.get("memory_text") or ""
-            created_at = metadata.get("created_at") or ""
-            if message_text:
-                combined_lines.append(f"- ({created_at[:10]}) {message_text}")
-            referenced_ids.append(int(match.get("id")))
-
-        return {
-            "answer": "Here is a combined view of the most relevant memories:\n" + "\n".join(combined_lines),
-            "referenced_user_message_ids": referenced_ids,
-            "retrieval_diagnostics": {
-                "date_filter_used": retrieval["date_filter_used"],
-                "retrieval_stage": retrieval["retrieval_stage"],
-                "reranked": True,
-                "reranker": "cross_encoder",
-            },
-        }
-
-    def delete_memory(self, memory_id: int):
-        self.repository.delete_memory(memory_id)
