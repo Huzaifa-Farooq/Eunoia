@@ -2,7 +2,9 @@ from sqlalchemy.orm import Session
 
 from app.models.conversation import Conversation
 from app.models.message import AuthorType, Message, MessageType
-from app.schemas.timeline import TimelineMemoryResponse
+from app.schemas.timeline import TimelineMemoryResponse, UpcomingEventResponse
+
+from datetime import date, datetime, time
 
 
 class TimelineService:
@@ -83,3 +85,45 @@ class TimelineService:
             return ["Other"]
 
         return parsed
+
+    def list_upcoming(
+        self,
+        user_id: int,
+        conversation_id: int,
+        date_from: date,
+        date_to: date,
+        limit: int = 200,
+    ) -> list[UpcomingEventResponse]:
+        start = datetime.combine(date_from, time.min)
+        end = datetime.combine(date_to, time.max)
+        rows = (
+            self.db.query(Message)
+            .join(Conversation, Conversation.id == Message.conversation_id)
+            .filter(
+                Conversation.user_id == user_id,
+                Message.conversation_id == conversation_id,
+                Message.author_type == AuthorType.USER,
+                Message.intent == "memorize",
+                Message.action_date_source == "extracted",   # real event dates only
+                Message.action_date_start >= start,
+                Message.action_date_start <= end,
+            )
+            .order_by(Message.action_date_start.asc(), Message.id.asc())
+            .limit(limit)
+            .all()
+        )
+        return [self._to_upcoming(row) for row in rows]
+
+    def _to_upcoming(self, message: Message) -> UpcomingEventResponse:
+        end = message.action_date_end
+        return UpcomingEventResponse(
+            id=message.id,
+            conversation_id=message.conversation_id,
+            content=message.content,
+            event_start=message.action_date_start,
+            event_end=end,
+            is_range=bool(end and end.date() != message.action_date_start.date()),
+            is_audio=(
+                message.message_type == MessageType.AUDIO and message.audio_file_id is not None
+            ),
+        )

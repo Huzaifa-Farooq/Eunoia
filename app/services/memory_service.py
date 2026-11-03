@@ -44,6 +44,32 @@ _FILLER_PATTERNS = [
     r"\b(?:please )?(?:remind me(?: about)?|tell me(?: about)?|summari[sz]e)\b",
 ]
 
+_FILLER_TOKENS = {
+    # question / request words
+    "what", "when", "where", "who", "whom", "which", "how", "why",
+    "did", "do", "does", "done", "was", "were", "is", "are", "am", "be", "been",
+    "have", "has", "had", "can", "could", "would", "will",
+    "i", "me", "my", "mine", "we", "us", "our", "you", "your",
+    "the", "a", "an", "of", "on", "in", "at", "for", "to", "from", "during", "about", "with",
+    "and", "or", "all", "any", "anything", "everything", "something", "things", "thing", "stuff",
+    "happen", "happened", "happening", "go", "went", "get", "got", "say", "said",
+    "tell", "show", "list", "give", "summary", "summarize", "summarise", "recap", "overview",
+    "remember", "recall", "note", "noted", "please", "that", "it", "up", "out", "need",
+    # date words (the date itself is handled by the date filter)
+    "today", "yesterday", "tomorrow", "tonight", "morning", "evening", "day", "days",
+    "week", "weeks", "weekend", "month", "months", "year", "years",
+    "last", "next", "this", "past", "ago", "time",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "january", "february", "march", "april", "may", "june", "july", "august",
+    "september", "october", "november", "december",
+}
+
+
+def is_filler_query(text: str) -> bool:
+    """True when nothing is left after removing question words and dates."""
+    tokens = re.findall(r"[a-z0-9]+", (text or "").lower())
+    return not [t for t in tokens if t not in _FILLER_TOKENS and not t.isdigit()]
+
 
 def clean_query(text: str) -> str:
     """
@@ -173,6 +199,7 @@ class MemoryService:
             created_date_to: str | None = None,
             action_date_from: str | None = None,
             action_date_to: str | None = None,
+            timeline: bool = False,
         ) -> list[dict]:
         filters = self._build_query_filters(
             user_id=user_id,
@@ -184,6 +211,8 @@ class MemoryService:
             exclude_message_ids=exclude_message_ids,
             exclude_conversation_ids=exclude_conversation_ids,
         )
+        if timeline:
+            return self.repository.list_memories(filters, limit=top_k)["matches"]
         return self._hybrid_search(search_text, filters, top_k)
 
     def _query_relevant_memories(
@@ -196,12 +225,14 @@ class MemoryService:
             exclude_message_ids: list[int] | None = None,
             exclude_conversation_ids: list[int] | None = None,
             top_k: int = 30,
+            timeline: bool = False,
         ) -> dict:
         """
         Date strategy (hard SQL filters, widening step by step):
           1. action date window
           2. + created_at window (if step 1 gave < MIN_PRIMARY_MATCHES)
           3. no date at all (if still nothing) -> flagged via date_fallback
+             (never in timeline mode: "everything on April 1" must not return everything)
         """
         common = dict(
             search_text=search_text,
@@ -210,6 +241,7 @@ class MemoryService:
             top_k=top_k,
             exclude_message_ids=exclude_message_ids,
             exclude_conversation_ids=exclude_conversation_ids,
+            timeline=timeline,
         )
 
         if not (date_from or date_to):
@@ -236,6 +268,9 @@ class MemoryService:
         if merged:
             used = "action_date_with_created_at_fallback" if primary else "created_at_fallback"
             return {"matches": merged, "date_filter_used": used, "date_fallback": False}
+
+        if timeline:
+            return {"matches": [], "date_filter_used": "none_found", "date_fallback": False}
 
         # Nothing in the requested window: search everything, but tell the user.
         open_matches = self._search(**common)
@@ -284,7 +319,9 @@ class MemoryService:
             top_k: int,
         ) -> dict:
         search_text = clean_query(query_text)
+        timeline = bool(date_from or date_to) and is_filler_query(search_text)
         logger.info("{} original='{}' cleaned='{}'", mode, query_text, search_text)
+        logger.info(f"date_from: {date_from} date_to: {date_to}")
 
         retrieval = self._query_relevant_memories(
             user_id=user_id,
@@ -294,6 +331,7 @@ class MemoryService:
             date_to=date_to,
             exclude_message_ids=exclude_message_ids,
             exclude_conversation_ids=exclude_conversation_ids,
+            timeline=timeline,
             top_k=top_k,
         )
 
@@ -304,7 +342,15 @@ class MemoryService:
             min_score, max_results = SUMMARY_RERANK_MIN, SUMMARY_MAX_RESULTS
             not_found = "I could not find enough memories to build a summary for that request."
 
-        matches = self._rerank_and_trim(search_text, retrieval["matches"], min_score, max_results)
+        if timeline:
+            matches = retrieval["matches"][:max_results]
+            logger.info("Timeline mode: returning {}", matches)
+        elif retrieval["date_filter_used"] == "action_date":
+            matches = self.reranker.rerank(query_text=search_text, matches=retrieval["matches"])[:max_results]
+            logger.info("date_filter_used mode: returning {}", matches)
+        else:
+            matches = self._rerank_and_trim(search_text, retrieval["matches"], min_score, max_results)
+            logger.info("default mode: returning {}", matches)
 
         diagnostics = {
             "date_filter_used": retrieval["date_filter_used"],

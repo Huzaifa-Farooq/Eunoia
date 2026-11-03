@@ -7,7 +7,6 @@ class Settings(BaseSettings):
     DB_URL: str
     SECRET_KEY: str
     ALGORITHM: str
-    PINECONE_API_KEY: str
     ACCESS_TOKEN_EXPIRE_MINUTES: str
     REFRESH_TOKEN_EXPIRE_DAYS: str = "7"
     FILE_STORAGE_PATH: str

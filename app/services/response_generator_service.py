@@ -3,6 +3,7 @@ from typing import Iterable
 import json
 import re
 import calendar
+from datetime import date
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -121,7 +122,7 @@ class ResponseGenerator:
         user = (
             "<stored_memories>\n"
             + json.dumps(memories, ensure_ascii=False, indent=1)
-            + f"\n</stored_memories>\n\n{label}: {query_text}"
+            + f"\n</stored_memories>\n\n<user_query>{label}: {query_text}</user_query>"
         )
         system = SUMMARIZE_SYSTEM if mode == "summarize" else RECALL_SYSTEM
         return [

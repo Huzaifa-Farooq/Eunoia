@@ -16,7 +16,6 @@ class MemoryQueryFilters(BaseModel):
     author_type: AuthorType | None = None
     intent: str | None = None
     min_similarity: float | None = Field(default=None, ge=0.0, le=1.0)
-    labels: str | None = None
     created_date_range: DateRangeFilter | None = None
     action_date_range: DateRangeFilter | None = None
     excluded_message_ids: list[int] = Field(default_factory=list)

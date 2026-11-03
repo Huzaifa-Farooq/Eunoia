@@ -73,6 +73,19 @@ _PAST_WORDS = re.compile(
 )
 
 
+def _resolve_weekday(today, wd: int, mod: str | None):
+    """Date of weekday `wd` for an optional this/next/last modifier."""
+    week_start = today - timedelta(days=today.weekday())   # Monday of the current week
+    if mod == "this":
+        return week_start + timedelta(days=wd)
+    if mod == "next":
+        return week_start + timedelta(days=7 + wd)
+    if mod in ("last", "past"):
+        return week_start + timedelta(days=wd - 7)
+    # no modifier / "coming": next occurrence, today included
+    return today + timedelta(days=(wd - today.weekday()) % 7)
+
+
 def _infer_direction(text):
     """'past' or 'future' (or None). Used to pick the year/day for dates that omit it."""
     future = len(_FUTURE_WORDS.findall(text))
@@ -292,6 +305,13 @@ def _try_singular_relative(text) :
     return None
 
 
+def _fix_order(df, dt, end_year_given: bool):
+    """If a year-less range runs backwards (e.g. 'Nov 20 to Feb 5'), the end is next year."""
+    if df and dt and dt < df and not end_year_given:
+        dt = _build_date(dt.year + 1, dt.month, dt.day)
+    return df, dt
+
+
 def _try_explicit_range(text) :
     """
     Feb 8 to Sep 29
@@ -328,6 +348,35 @@ def _try_explicit_range(text) :
         if df and dt:
             return _result(m.group(0), df, dt, "explicit day range")
 
+    _MON = (r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+            r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|"
+            r"nov(?:ember)?|dec(?:ember)?)")
+    _MOD = r"(?:(this|next|last|past|coming)\s+)?"
+    _WD = r"(mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)"
+    _SEP = r"\s*(?:to|-|through|until)\s*"
+    _DAY = r"(\d{1,2})(?:st|nd|rd|th)?\b"
+    # Day Month [Year] to Day Month [Year]
+    # e.g. "8 Feb to 29 Sep", "8th February 2024 to 29 September 2024"
+    pat_dmy = re.compile(
+        rf"\b{_DAY}(?:\s+of)?\s+{_MON}\.?(?:,?\s+(\d{{4}}))?"
+        rf"{_SEP}"
+        rf"{_DAY}(?:\s+of)?\s+{_MON}\.?(?:,?\s+(\d{{4}}))?",
+        re.IGNORECASE,
+    )
+    m = pat_dmy.search(text)
+    if m:
+        d1  = int(m.group(1))
+        m1  = _parse_month_token(m.group(2))
+        y1  = int(m.group(3)) if m.group(3) else today.year
+        d2  = int(m.group(4))
+        m2  = _parse_month_token(m.group(5))
+        y2  = int(m.group(6)) if m.group(6) else y1
+        df  = _build_date(y1, m1, d1)
+        dt  = _build_date(y2, m2, d2)
+        df, dt = _fix_order(df, dt, bool(m.group(6)))
+        if df and dt:
+            return _result(m.group(0), df, dt, "explicit day range")
+
     # Month [Year] to Month [Year]
     pat_mon = re.compile(
         r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
@@ -351,6 +400,54 @@ def _try_explicit_range(text) :
         dt  = _month_end(_build_date(y2, mn2, 1))
         if df and dt:
             return _result(m.group(0), df, dt, "month range")
+
+    # Day to Day (shared month), either order:
+    #   "8 to 15 March", "8-15 March 2024", "8th through 15th of March"
+    #   "March 8 to 15", "March 8-15, 2024"
+    pat_d2d_a = re.compile(
+        rf"\b{_DAY}{_SEP}{_DAY}(?:\s+of)?\s+{_MON}\.?(?:,?\s+(\d{{4}}))?",
+        re.IGNORECASE,
+    )
+    pat_d2d_b = re.compile(
+        rf"\b{_MON}\.?\s+{_DAY}{_SEP}{_DAY}(?:,?\s+(\d{{4}}))?",
+        re.IGNORECASE,
+    )
+    m = pat_d2d_a.search(text)
+    if m:
+        d1, d2 = int(m.group(1)), int(m.group(2))
+        mn = _parse_month_token(m.group(3))
+        yr = int(m.group(4)) if m.group(4) else today.year
+    else:
+        m = pat_d2d_b.search(text)
+        if m:
+            mn = _parse_month_token(m.group(1))
+            d1, d2 = int(m.group(2)), int(m.group(3))
+            yr = int(m.group(4)) if m.group(4) else today.year
+
+    if m:
+        df = _build_date(yr, mn, d1)
+        dt = _build_date(yr, mn, d2)
+        if df and dt and df <= dt:
+            return _result(m.group(0), df, dt, "day range")
+
+    # Weekday to Weekday
+    # e.g. "Sunday to Monday", "Mon-Fri", "this Monday to Wednesday",
+    #      "next Tuesday through Thursday", "between Friday and Sunday"
+    pat_wd = re.compile(rf"\b{_MOD}{_WD}\b{_SEP}{_MOD}{_WD}\b", re.IGNORECASE)
+    m = pat_wd.search(text)
+    if m:
+        mod1, wd1 = (m.group(1) or "").lower() or None, WEEKDAY_MAP[m.group(2).lower()[:3]]
+        mod2, wd2 = (m.group(3) or "").lower() or None, WEEKDAY_MAP[m.group(4).lower()[:3]]
+
+        df = _resolve_weekday(today, wd1, mod1)
+        if mod2:
+            dt = _resolve_weekday(today, wd2, mod2)
+        else:
+            # end = first wd2 after the start (same weekday -> a full week later)
+            dt = df + timedelta(days=(wd2 - df.weekday()) % 7 or 7)
+
+        if dt >= df:
+            return _result(m.group(0), df, dt, "weekday range")
 
     return None
 

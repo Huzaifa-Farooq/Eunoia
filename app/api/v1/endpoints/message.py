@@ -18,7 +18,7 @@ router = APIRouter(
 
 
 @router.post("/create", response_model=MessageResponse)
-async def send_message(
+def send_message(
     conversation_id: int = Form(...),
     operation: str = Form(...),
     content: Optional[str] = Form(None),

@@ -16,6 +16,7 @@ async def start_conversation(
     db: Session = Depends(get_db),
 ):
     service = ConversationService(db)
+    print("Creating conversation for user ", user)
     conversation = service.start_conversation(user_id=user.id)
     return conversation
 

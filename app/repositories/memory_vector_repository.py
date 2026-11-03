@@ -56,8 +56,11 @@ class MessageEmbeddingRepository:
         if intent is not None:
             query = query.filter(Message.intent == intent)
 
+        action_date_range = filters.action_date_range
+        created_date_range = filters.created_date_range
         # (action date overlaps the window) OR (created_at falls inside the window)
-        if action_date_range := filters.action_date_range:
+        if action_date_range and (action_date_range.date_from or action_date_range.date_to):
+            print(action_date_range)
             from_value = action_date_range.date_from
             to_value = action_date_range.date_to
 
@@ -72,8 +75,9 @@ class MessageEmbeddingRepository:
                 if isinstance(to_value, str):
                     to_value = datetime.combine(date.fromisoformat(to_value), time.max)
                 query = query.filter(Message.action_date_start <= to_value)
-
-        elif created_date_range := filters.created_date_range:
+                
+        elif created_date_range and (created_date_range.date_from or created_date_range.date_to):
+            print(created_date_range)
             from_value = created_date_range.date_from
             to_value = created_date_range.date_to
             if from_value:
@@ -97,7 +101,25 @@ class MessageEmbeddingRepository:
         if filters.excluded_conversation_ids:
             query = query.filter(~Message.conversation_id.in_(filters.excluded_conversation_ids))
 
+        # message does not ends with '?'
+        query = query.filter(~Message.content.endswith('?'))
+
         return query
+
+    def list_memories(self, filters: MemoryQueryFilters | None = None, limit: int = 50) -> dict:
+        """No ranking: every memory that passes the filters, oldest event first."""
+        rows = (
+            self._base_query(filters)
+            .order_by(Message.action_date_start.asc().nulls_last(), Message.created_at.asc())
+            .limit(limit)
+            .all()
+        )
+        return {
+            "matches": [
+                self._to_match(memory, message, owner)
+                for memory, message, owner in rows
+            ]
+        }
 
     def query_memories(
             self,
