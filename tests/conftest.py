@@ -12,7 +12,6 @@ from sqlalchemy.pool import StaticPool
 os.environ.setdefault("DB_URL", "sqlite://")
 os.environ.setdefault("SECRET_KEY", "test-secret-key")
 os.environ.setdefault("ALGORITHM", "HS256")
-os.environ.setdefault("PINECONE_API_KEY", "test-pinecone-key")
 os.environ.setdefault("ACCESS_TOKEN_EXPIRE_MINUTES", "30")
 os.environ.setdefault("REFRESH_TOKEN_EXPIRE_DAYS", "7")
 os.environ.setdefault("FILE_STORAGE_PATH", "./tmp_test_storage")
