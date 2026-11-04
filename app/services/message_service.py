@@ -83,15 +83,18 @@ class MessageService:
             parsed_date: dict,
         ) -> tuple[datetime, datetime, str]:
         if not parsed_date.get("matched"):
-            return None, None, None   # event date unknown: store NULL, not "now"
+            return None, None, None  # event date unknown: store NULL, not "now"
 
         date_from = parsed_date.get("date_from")
         date_to = parsed_date.get("date_to")
-        from_value = date.fromisoformat(date_from) if date_from else datetime.utcnow().date()
+        now = datetime.utcnow()
+
+        from_value = date.fromisoformat(date_from) if date_from else now.date()
         to_value = date.fromisoformat(date_to) if date_to else from_value
+
         return (
-            datetime.combine(from_value, time.min),
-            datetime.combine(to_value, time.max),
+            datetime.combine(from_value, now.time()),
+            datetime.combine(to_value, now.time()),
             "extracted",
         )
 
