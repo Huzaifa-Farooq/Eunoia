@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 from app.core.exceptions import UserAlreadyExistsException
+from app.core.rate_limit import client_key, code_attempt_limiter
 from app.db.session import get_db
 
 from app.services.auth_service import AuthService
@@ -65,10 +66,18 @@ def register(
 @router.post("/join")
 def join_with_code(
     data: JoinWithCodeRequest,
+    request: Request,
     db: Session = Depends(get_db),
     ):
     """Signs in a patient's phone with the 6-digit code from their caretaker."""
-    user = CareService(db).join_with_code(data.code)
+    key = client_key(request)
+    code_attempt_limiter.check(key)
+    try:
+        user = CareService(db).join_with_code(data.code)
+    except HTTPException as exc:
+        if exc.status_code == 400:  # wrong or expired code
+            code_attempt_limiter.record_failure(key)
+        raise
 
     token_data = {"sub": str(user.id)}
     return {

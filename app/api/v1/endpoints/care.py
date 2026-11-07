@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from app.core.rate_limit import client_key, code_attempt_limiter
 from app.db.session import get_db
 from app.api.deps import get_current_user, require_caretaker, verify_patient_access
 from app.models.user import User
@@ -76,10 +77,18 @@ def remove_link(
 @router.post("/link", response_model=CareLinkResponse)
 def link_with_code(
     payload: LinkWithCodeRequest,
+    request: Request,
     db: Session = Depends(get_db),
     caretaker: User = Depends(require_caretaker),
 ):
-    link = CareService(db).link_with_code(caretaker, payload.code, payload.relationship_type)
+    key = client_key(request)
+    code_attempt_limiter.check(key)
+    try:
+        link = CareService(db).link_with_code(caretaker, payload.code, payload.relationship_type)
+    except HTTPException as exc:
+        if exc.status_code == 400:  # wrong or expired code
+            code_attempt_limiter.record_failure(key)
+        raise
     return to_link_response(link, link.patient)
 
 

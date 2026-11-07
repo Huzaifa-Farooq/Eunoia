@@ -117,10 +117,8 @@ class MessageService:
         if not message:
             raise HTTPException(status_code=404, detail="Message not found")
 
-        if not self.convo_repo.get_or_create_by_user_id(user_id) or not self.convo_repo.get(message.conversation_id):
-            raise HTTPException(status_code=403, detail="Access to this message is forbidden")
-
-        if not self.convo_repo.get(message.conversation_id) or self.convo_repo.get(message.conversation_id).user_id != user_id:
+        conversation = self.convo_repo.get(message.conversation_id)
+        if not conversation or conversation.user_id != user_id:
             raise HTTPException(status_code=403, detail="Access to this message is forbidden")
 
         if not message.audio_file or not message.audio_file.public_url:
