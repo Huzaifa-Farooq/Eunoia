@@ -36,6 +36,7 @@ class MessageService:
             action_date_start: datetime | None = None,
             action_date_end: datetime | None = None,
             action_date_source: str | None = None,
+            added_by_user_id: int | None = None,
         ) -> Message:
         return self.msg_repo.add_message(
             conversation_id=conversation_id,
@@ -48,6 +49,7 @@ class MessageService:
             action_date_start=action_date_start,
             action_date_end=action_date_end,
             action_date_source=action_date_source,
+            added_by_user_id=added_by_user_id,
         )
     
     def _save_agent_message(
@@ -174,6 +176,7 @@ class MessageService:
             operation: str,
             user_text: str | None = None,
             audio_file: UploadFile | None = None,
+            added_by_user_id: int | None = None,
         ) -> Message:
         # if we have audio file then save it in db and get transcription, else transcription is empty string
         transcription = ''
@@ -220,6 +223,7 @@ class MessageService:
             action_date_start=action_date_start,
             action_date_end=action_date_end,
             action_date_source=action_date_source,
+            added_by_user_id=added_by_user_id,
         )
 
         if operation == "memorize":

@@ -32,6 +32,8 @@ class Message(Base):
 
     audio_file_id = Column(Integer, ForeignKey("audio_files.id"), nullable=True)
     in_reply_to_message_id = Column(Integer, ForeignKey("messages.id"), nullable=True)
+    # set when a caretaker saved this memory on the patient's behalf
+    added_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
     conversation = relationship("Conversation", back_populates="messages")
     audio_file = relationship("AudioFile", cascade="all, delete")

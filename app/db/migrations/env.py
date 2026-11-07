@@ -18,6 +18,12 @@ from app.models import conversation
 from app.models import message
 from app.models import audio_file
 from app.models import memory_vector
+from app.models import message_reference
+from app.models import care_link
+from app.models import link_code
+from app.models import care_reminder
+from app.models import reminder_log
+from app.models import care_alert
 from app.core.config import Settings
 
 

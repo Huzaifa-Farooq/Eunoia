@@ -21,6 +21,7 @@ class MessageRepository:
             action_date_source: str | None = None,
             referenced_user_message_ids: list[int] | None = None,
             in_reply_to_message_id: int | None = None,
+            added_by_user_id: int | None = None,
         ) -> Message:
         msg = Message(
             conversation_id=conversation_id,
@@ -34,6 +35,7 @@ class MessageRepository:
             action_date_source=action_date_source,
             audio_file_id=audio_file_id,
             in_reply_to_message_id=in_reply_to_message_id,
+            added_by_user_id=added_by_user_id,
         )
         self.db.add(msg)
         self.db.flush()
@@ -84,6 +86,14 @@ class MessageRepository:
                 author_type=AuthorType.AGENT,
                 in_reply_to_message_id=parent_message_id,
             )
+            .first()
+        )
+
+    def get_latest_user_message(self, conversation_id: int) -> Message | None:
+        return (
+            self.db.query(Message)
+            .filter_by(conversation_id=conversation_id, author_type=AuthorType.USER)
+            .order_by(Message.created_at.desc())
             .first()
         )
 
