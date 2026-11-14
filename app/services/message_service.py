@@ -36,6 +36,7 @@ class MessageService:
             action_date_start: datetime | None = None,
             action_date_end: datetime | None = None,
             action_date_source: str | None = None,
+            added_by_user_id: int | None = None,
         ) -> Message:
         return self.msg_repo.add_message(
             conversation_id=conversation_id,
@@ -48,6 +49,7 @@ class MessageService:
             action_date_start=action_date_start,
             action_date_end=action_date_end,
             action_date_source=action_date_source,
+            added_by_user_id=added_by_user_id,
         )
     
     def _save_agent_message(
@@ -115,10 +117,8 @@ class MessageService:
         if not message:
             raise HTTPException(status_code=404, detail="Message not found")
 
-        if not self.convo_repo.get_or_create_by_user_id(user_id) or not self.convo_repo.get(message.conversation_id):
-            raise HTTPException(status_code=403, detail="Access to this message is forbidden")
-
-        if not self.convo_repo.get(message.conversation_id) or self.convo_repo.get(message.conversation_id).user_id != user_id:
+        conversation = self.convo_repo.get(message.conversation_id)
+        if not conversation or conversation.user_id != user_id:
             raise HTTPException(status_code=403, detail="Access to this message is forbidden")
 
         if not message.audio_file or not message.audio_file.public_url:
@@ -174,6 +174,7 @@ class MessageService:
             operation: str,
             user_text: str | None = None,
             audio_file: UploadFile | None = None,
+            added_by_user_id: int | None = None,
         ) -> Message:
         # if we have audio file then save it in db and get transcription, else transcription is empty string
         transcription = ''
@@ -220,6 +221,7 @@ class MessageService:
             action_date_start=action_date_start,
             action_date_end=action_date_end,
             action_date_source=action_date_source,
+            added_by_user_id=added_by_user_id,
         )
 
         if operation == "memorize":

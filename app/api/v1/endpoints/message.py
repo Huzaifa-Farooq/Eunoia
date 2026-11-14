@@ -89,14 +89,6 @@ def get_audio_file(
     user: User = Depends(get_current_user),
 ):
     """Serve audio file from a message with access control validation."""
-    service = MessageService(db)
-    try:
-        audio_path = service.get_audio_path(message_id, user.id)
-        if not audio_path:
-            raise HTTPException(status_code=404, detail="Audio file not found")
-        return FileResponse(audio_path, media_type="audio/wav")
-    except Exception as e:
-        raise HTTPException(
-            status_code=403,
-            detail="Access denied or audio file not found"
-        )
+    # get_audio_path raises 404 (no message / no audio) or 403 (someone else's message)
+    audio_path = MessageService(db).get_audio_path(message_id, user.id)
+    return FileResponse(audio_path, media_type="audio/wav")

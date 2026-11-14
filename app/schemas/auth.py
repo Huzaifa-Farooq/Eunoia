@@ -1,4 +1,5 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from typing import Literal
 
 
 class LoginRequest(BaseModel):
@@ -10,6 +11,12 @@ class RegisterRequest(BaseModel):
     name: str
     email: str
     password: str
+    # patients are created by a caretaker (see /care/patients/create), not here
+    role: Literal["user", "caretaker"] = "user"
+
+
+class JoinWithCodeRequest(BaseModel):
+    code: str = Field(min_length=6, max_length=6)
 
 
 class RefreshTokenRequest(BaseModel):
