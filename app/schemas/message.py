@@ -43,6 +43,7 @@ class MessageResponse(BaseModel):
     action_date_start: datetime | None = None
     action_date_end: datetime | None = None
     action_date_source: str | None = None
+    added_by_user_id: int | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

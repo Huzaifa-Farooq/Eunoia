@@ -8,6 +8,11 @@ from app.models.conversation import Conversation
 from app.models.audio_file import AudioFile
 from app.models.message import Message
 from app.models.memory_vector import MessageEmbedding
+from app.models.care_link import CareLink
+from app.models.link_code import LinkCode
+from app.models.care_reminder import CareReminder
+from app.models.reminder_log import ReminderLog
+from app.models.care_alert import CareAlert
 
 
 settings = Settings()

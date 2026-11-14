@@ -67,6 +67,7 @@ class TimelineService:
                 message.message_type == MessageType.AUDIO and message.audio_file_id is not None
             ),
             tags=tags,
+            added_by_user_id=message.added_by_user_id,
         )
 
     def _parse_tags(self, raw_labels: str | None) -> list[str]:

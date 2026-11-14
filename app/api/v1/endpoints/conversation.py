@@ -37,8 +37,10 @@ def delete_conversation(
     payload: DeleteConversationRequest,
     db: Session = Depends(get_db),
     user = Depends(get_current_user),
-    _ = Depends(verify_conversation_access),
 ):
     service = ConversationService(db)
+    # check the conversation being deleted (from the body), not a query parameter
+    if not service.user_has_access_to_conversation(user.id, payload.conversation_id):
+        raise HTTPException(status_code=403, detail="Access to this conversation is forbidden")
     service.delete_by_id(conversation_id=payload.conversation_id)
     return {"detail": "Conversation deleted successfully"}

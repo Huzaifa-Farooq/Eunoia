@@ -17,6 +17,7 @@ os.environ.setdefault("REFRESH_TOKEN_EXPIRE_DAYS", "7")
 os.environ.setdefault("FILE_STORAGE_PATH", "./tmp_test_storage")
 
 from app.main import app
+from app.core.rate_limit import code_attempt_limiter
 from app.db.base_class import Base
 from app.db.session import get_db
 from app.models.agent import Agent
@@ -113,6 +114,7 @@ def client(db_session, monkeypatch):
             pass
 
     app.dependency_overrides[get_db] = override_get_db
+    code_attempt_limiter.reset()  # wrong-code counts must not leak between tests
 
     with TestClient(app) as test_client:
         yield test_client

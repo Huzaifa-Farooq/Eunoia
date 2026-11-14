@@ -48,3 +48,26 @@ def verify_conversation_access(
     if not conversation_service.user_has_access_to_conversation(user.id, conversation_id):
         raise HTTPException(status_code=403, detail="Access to this conversation is forbidden")
     return True
+
+
+def require_caretaker(user: User = Depends(get_current_user)) -> User:
+    """Anyone can look after someone, except accounts that were set up for a patient."""
+    from app.models.user import UserRole
+
+    if user.role == UserRole.PATIENT:
+        raise HTTPException(status_code=403, detail="This account is cared for and cannot look after others")
+    return user
+
+
+def verify_patient_access(
+    patient_id: int,
+    caretaker: User = Depends(require_caretaker),
+    db: Session = Depends(get_db),
+):
+    """Caretaker must have an active link to `patient_id`. Returns that link."""
+    from app.services.care_service import CareService
+
+    link = CareService(db).get_active_link(caretaker.id, patient_id)
+    if not link:
+        raise HTTPException(status_code=403, detail="You do not care for this person")
+    return link

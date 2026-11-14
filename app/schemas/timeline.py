@@ -10,6 +10,7 @@ class TimelineMemoryResponse(BaseModel):
     created_at: datetime
     is_audio: bool
     tags: list[str]
+    added_by_user_id: int | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
