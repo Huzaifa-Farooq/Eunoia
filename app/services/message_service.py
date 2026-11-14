@@ -87,6 +87,12 @@ class MessageService:
         if not parsed_date.get("matched"):
             return None, None, None  # event date unknown: store NULL, not "now"
 
+        # return parsed datetime instead of just dates if time is available
+        parsed_datetime = parsed_date.get("datetime")
+        if parsed_datetime:
+            value = datetime.fromisoformat(parsed_datetime)
+            return value, value, "extracted"
+
         date_from = parsed_date.get("date_from")
         date_to = parsed_date.get("date_to")
         now = datetime.utcnow()

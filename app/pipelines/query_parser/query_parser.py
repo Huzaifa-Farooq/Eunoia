@@ -719,12 +719,10 @@ def extract_date_range(text) -> dict:
         "is_range":  False,
         "is_future": False,
         "matched":   False,
+        "datetime": None,
+        "time": None,
+        "time_raw": None,
     }
-    t = extract_time(text)
-    if t["has_time"]:
-        today = _today().isoformat()
-        no_date.update(date_from=today, date_to=today, label="today (time only)", is_range=False)
-    no_date = merge_time(no_date, text)
     return no_date
 
 
