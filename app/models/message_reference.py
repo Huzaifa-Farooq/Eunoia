@@ -23,3 +23,4 @@ class MessageReference(Base):
         back_populates="referenced_message_links",
         foreign_keys=[message_id],
     )
+    referenced_message = relationship("Message", foreign_keys=[referenced_message_id])

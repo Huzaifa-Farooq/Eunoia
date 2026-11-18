@@ -24,6 +24,8 @@ class CareReminder(Base):
     alert_after_minutes = Column(Integer, nullable=False, default=30)
     audio_file_id = Column(Integer, ForeignKey("audio_files.id", ondelete="SET NULL"), nullable=True)
     is_active = Column(Boolean, nullable=False, default=True)
+    # not_started / in_progress / completed
+    status = Column(String, nullable=False, default="not_started", server_default="not_started")
     created_at = Column(DateTime, default=datetime.utcnow)
 
     audio_file = relationship("AudioFile")

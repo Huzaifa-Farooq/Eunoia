@@ -98,8 +98,10 @@ def create_patient(
     db: Session = Depends(get_db),
     caretaker: User = Depends(require_caretaker),
 ):
-    """Creates an account for the patient and a code to sign in their phone (no password needed)."""
-    link, join_code = CareService(db).create_patient(caretaker, payload.name, payload.relationship_type)
+    """Creates the patient's account (email + password) and a one-time code to sign in their phone."""
+    link, join_code = CareService(db).create_patient(
+        caretaker, payload.name, payload.relationship_type, email=payload.email, password=payload.password
+    )
     return CreatePatientResponse(
         patient=to_link_response(link, link.patient),
         join_code=to_code_response(join_code),

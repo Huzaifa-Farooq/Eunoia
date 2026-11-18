@@ -9,6 +9,7 @@ from app.models.user import User
 from app.models.care_reminder import CareReminder
 from app.services.care_service import CareService
 from app.services.reminder_service import ReminderService
+from app.schemas.status import StatusUpdateRequest
 from app.schemas.reminder import (
     DeleteReminderRequest,
     ReminderCreateRequest,
@@ -35,6 +36,7 @@ def _to_response(reminder: CareReminder) -> ReminderResponse:
         alert_after_minutes=reminder.alert_after_minutes,
         has_voice=reminder.has_voice,
         is_active=reminder.is_active,
+        status=reminder.status or "not_started",
         created_at=reminder.created_at,
     )
 
@@ -57,10 +59,12 @@ def create_reminder(
 
 @router.get("/", response_model=list[ReminderResponse])
 def list_reminders(
-    patient_id: int,
+    patient_id: int | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    """Active repeating reminders. Patients omit patient_id to see their own."""
+    patient_id = patient_id or user.id
     _check_access(db, user, patient_id)
     return [_to_response(r) for r in ReminderService(db).list_reminders(patient_id)]
 
@@ -76,6 +80,22 @@ def delete_reminder(
     _check_access(db, user, reminder.patient_id)
     service.delete_reminder(reminder)
     return {"success": True}
+
+
+@router.post("/{reminder_id}/status", response_model=ReminderResponse)
+def update_reminder_status(
+    reminder_id: int,
+    payload: StatusUpdateRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Mark a reminder not started, in progress or completed."""
+    reminder = ReminderService(db).get_reminder(reminder_id)
+    _check_access(db, user, reminder.patient_id)
+    reminder.status = payload.status.value
+    db.commit()
+    db.refresh(reminder)
+    return _to_response(reminder)
 
 
 @router.get("/schedule", response_model=list[ReminderOccurrenceResponse])

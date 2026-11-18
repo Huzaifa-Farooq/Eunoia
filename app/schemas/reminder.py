@@ -49,6 +49,7 @@ class ReminderResponse(BaseModel):
     alert_after_minutes: int
     has_voice: bool
     is_active: bool
+    status: str = "not_started"
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

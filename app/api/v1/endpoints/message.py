@@ -6,7 +6,10 @@ from typing import Optional
 from app.db.session import get_db
 from app.services.message_service import MessageService
 from app.services.conversation_service import ConversationService
-from app.schemas.message import DeleteMessageRequest, MessageResponse
+from app.schemas.message import DeleteMessageRequest, MessageResponse, MessageStatusRequest
+from app.models.message import Message
+from app.models.conversation import Conversation
+from app.services.care_service import CareService
 from app.api.deps import get_current_user, verify_conversation_access
 from app.models.user import User
 
@@ -92,3 +95,22 @@ def get_audio_file(
     # get_audio_path raises 404 (no message / no audio) or 403 (someone else's message)
     audio_path = MessageService(db).get_audio_path(message_id, user.id)
     return FileResponse(audio_path, media_type="audio/wav")
+
+
+@router.post("/status", response_model=MessageResponse)
+def update_message_status(
+    payload: MessageStatusRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Mark a memory or event not started, in progress or completed (owner or linked caretaker)."""
+    message = db.get(Message, payload.message_id)
+    if message is None:
+        raise HTTPException(status_code=404, detail="Message not found")
+    convo = db.get(Conversation, message.conversation_id)
+    if convo is None or not CareService(db).can_manage_patient(user, convo.user_id):
+        raise HTTPException(status_code=403, detail="Access to this memory is forbidden")
+    message.status = payload.status.value
+    db.commit()
+    db.refresh(message)
+    return message

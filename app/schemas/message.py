@@ -2,6 +2,8 @@ from pydantic import BaseModel, ConfigDict
 from datetime import datetime
 from enum import Enum
 
+from app.schemas.status import ItemStatus
+
 
 class AuthorType(str, Enum):
     USER = "user"
@@ -28,6 +30,18 @@ class MessageEmbeddingResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class ReferencedMemoryResponse(BaseModel):
+    """A memory used in a recall/summary answer, with its status."""
+
+    id: int
+    content: str
+    status: str = "not_started"
+    event_date: datetime | None = None
+    is_past_event: bool = False
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 class MessageResponse(BaseModel):
     id: int
     conversation_id: int
@@ -44,8 +58,18 @@ class MessageResponse(BaseModel):
     action_date_end: datetime | None = None
     action_date_source: str | None = None
     added_by_user_id: int | None = None
+    intent: str | None = None
+    status: str = "not_started"
+    event_date: datetime | None = None
+    is_past_event: bool = False
+    referenced_memories: list[ReferencedMemoryResponse] = []
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class MessageStatusRequest(BaseModel):
+    message_id: int
+    status: ItemStatus
 
 
 class DeleteMessageRequest(BaseModel):

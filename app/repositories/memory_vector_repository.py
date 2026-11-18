@@ -168,6 +168,7 @@ class MessageEmbeddingRepository:
                         "action_date_source": message.action_date_source,
                         "labels": message.labels or "",
                         "memory_text": message.content,
+                        "status": message.status or "not_started",
                     },
                 }
             )
@@ -233,6 +234,7 @@ class MessageEmbeddingRepository:
                 "action_date_source": message.action_date_source,
                 "labels": message.labels or "",
                 "memory_text": message.content,
+                "status": message.status or "not_started",
             },
         }
  

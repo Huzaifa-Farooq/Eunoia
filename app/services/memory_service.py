@@ -9,6 +9,7 @@ from app.repositories.memory_vector_repository import MessageEmbeddingRepository
 from app.models.message import AuthorType
 from app.schemas.memory import DateRangeFilter, MemoryQueryFilters
 from app.services.response_generator_service import ResponseGenerator
+from app.schemas.status import status_label
 
 logger = get_logger(__name__)
 
@@ -369,6 +370,7 @@ class MemoryService:
 
         lines = [
             f"- ({(m['metadata'].get('created_at') or '')[:10]}) {m['metadata'].get('memory_text') or ''}"
+            f" [{status_label(m['metadata'].get('status'))}]"
             for m in matches
         ]
 

@@ -9,6 +9,7 @@ from app.api.v1.endpoints.care import router as care_router
 from app.api.v1.endpoints.reminder import router as reminder_router
 from app.api.v1.endpoints.alert import router as alert_router
 from app.api.v1.endpoints.user import router as user_router
+from app.api.v1.endpoints.report import router as report_router
 from app.api.deps import get_current_user
 
 
@@ -30,4 +31,5 @@ router.include_router(care_router)
 router.include_router(reminder_router)
 router.include_router(alert_router)
 router.include_router(user_router)
+router.include_router(report_router)
 
