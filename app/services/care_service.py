@@ -18,6 +18,7 @@ from app.services.alert_service import AlertService
 from app.services.timeline_service import TimelineService
 
 from app.models.user import User, UserRole
+from app.core.security import hash_password
 from app.models.care_link import CareLink
 from app.models.link_code import LinkCode, LinkCodePurpose
 
@@ -83,12 +84,24 @@ class CareService:
         logger.info("Care link created caretaker_id={} patient_id={}", caretaker.id, link_code.patient_id)
         return link
 
-    def create_patient(self, caretaker: User, name: str, relationship_type: str | None) -> tuple[CareLink, LinkCode]:
-        """Caretaker sets up an account for someone who cannot manage a password."""
+    def create_patient(
+            self,
+            caretaker: User,
+            name: str,
+            relationship_type: str | None,
+            email: str | None = None,
+            password: str | None = None,
+        ) -> tuple[CareLink, LinkCode]:
+        """Caretaker sets up the patient's account. They can sign in with the email and
+        password, or on their phone with the one-time join code."""
+        if email:
+            email = email.strip().lower()
+            if self.user_repo.get_user_by_email(email):
+                raise HTTPException(status_code=409, detail="An account with this email already exists")
         patient = self.user_repo.create_user(
             name=name.strip(),
-            email=f"patient-{uuid.uuid4().hex[:12]}@{PATIENT_EMAIL_DOMAIN}",
-            hashed_password=None,
+            email=email or f"patient-{uuid.uuid4().hex[:12]}@{PATIENT_EMAIL_DOMAIN}",
+            hashed_password=hash_password(password) if password else None,
             role=UserRole.PATIENT,
         )
         self.convo_repo.get_or_create_by_user_id(patient.id)

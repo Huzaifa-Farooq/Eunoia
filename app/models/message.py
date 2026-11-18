@@ -29,6 +29,8 @@ class Message(Base):
     action_date_start = Column(DateTime, nullable=True)
     action_date_end = Column(DateTime, nullable=True)
     action_date_source = Column(Text, nullable=True)
+    # not_started / in_progress / completed
+    status = Column(Text, nullable=False, default="not_started", server_default="not_started")
 
     audio_file_id = Column(Integer, ForeignKey("audio_files.id"), nullable=True)
     in_reply_to_message_id = Column(Integer, ForeignKey("messages.id"), nullable=True)
@@ -52,6 +54,26 @@ class Message(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+
+    @property
+    def event_date(self) -> datetime | None:
+        """When the event happens, only if the date came from the user's words."""
+        return self.action_date_start if self.action_date_source == "extracted" else None
+
+    @property
+    def is_past_event(self) -> bool:
+        if self.action_date_source != "extracted" or self.action_date_start is None:
+            return False
+        return (self.action_date_end or self.action_date_start) < datetime.now()
+
+    @property
+    def referenced_memories(self) -> list["Message"]:
+        """The memories an answer used, in order, so the reply can show each one's status."""
+        return [
+            link.referenced_message
+            for link in self.referenced_message_links or []
+            if link.referenced_message is not None
+        ]
 
     @property
     def referenced_user_message_ids(self) -> list[int]:

@@ -13,6 +13,7 @@ from app.services.memory_service import MemoryService
 from app.models.message import Message, AuthorType, MessageType
 
 from app.pipelines.query_parser.query_parser import parse_query
+from app.schemas.status import status_label
 
 
 logger = get_logger(__name__)
@@ -70,6 +71,14 @@ class MessageService:
             in_reply_to_message_id=user_message_id,
             referenced_user_message_ids=referenced_user_message_ids,
         )
+
+    @staticmethod
+    def _memorize_reply(user_msg: Message) -> str:
+        """e.g. "I've noted that down. Status: Not started." plus a nudge for past events."""
+        reply = f"I've noted that down. Status: {status_label(user_msg.status)}."
+        if user_msg.is_past_event:
+            reply += " This event's date has already passed, so update its status if it's done."
+        return reply
 
     def _normalize_operation(self, operation: str) -> str:
         normalized = (operation or "").strip().lower()
@@ -232,8 +241,8 @@ class MessageService:
             return self._save_agent_message(
                 conversation_id=conversation_id,
                 user_message_id=user_msg.id,
-                content="I've noted that down.",
-                referenced_user_message_ids=None,
+                content=self._memorize_reply(user_msg),
+                referenced_user_message_ids=[user_msg.id],
             )
 
         if operation == "summarize":

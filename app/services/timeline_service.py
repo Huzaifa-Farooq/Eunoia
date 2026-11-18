@@ -68,6 +68,7 @@ class TimelineService:
             ),
             tags=tags,
             added_by_user_id=message.added_by_user_id,
+            status=message.status or "not_started",
         )
 
     def _parse_tags(self, raw_labels: str | None) -> list[str]:
@@ -127,4 +128,5 @@ class TimelineService:
             is_audio=(
                 message.message_type == MessageType.AUDIO and message.audio_file_id is not None
             ),
+            status=message.status or "not_started",
         )
