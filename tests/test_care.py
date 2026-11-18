@@ -20,6 +20,11 @@ def register_and_login(client, role="user", name="Test Person", password="strong
     return {"Authorization": f"Bearer {body['access_token']}"}, body["id"], email
 
 
+def patient_payload(name, **extra):
+    """Body for /care/patients/create with a unique email."""
+    return {"name": name, "email": f"patient_{uuid.uuid4().hex[:10]}@example.com", "password": "patient-pass-1", **extra}
+
+
 def link_caretaker(client, patient_headers, caretaker_headers):
     code = client.post("/api/v1/care/link-code", headers=patient_headers)
     assert code.status_code == 200
@@ -94,7 +99,7 @@ def test_wrong_link_code_is_rejected(client):
 
 def test_patient_account_cannot_care_for_others(client):
     caretaker_headers, _, _ = register_and_login(client, role="caretaker")
-    created = client.post("/api/v1/care/patients/create", json={"name": "Fatima"}, headers=caretaker_headers)
+    created = client.post("/api/v1/care/patients/create", json=patient_payload("Fatima"), headers=caretaker_headers)
     joined = client.post("/api/v1/auth/join", json={"code": created.json()["join_code"]["code"]})
     patient_headers = {"Authorization": f"Bearer {joined.json()['access_token']}"}
 
@@ -148,7 +153,7 @@ def test_caretaker_creates_patient_and_phone_joins_with_code(client):
 
     created = client.post(
         "/api/v1/care/patients/create",
-        json={"name": "Fatima Khan", "relationship_type": "Son / Daughter"},
+        json=patient_payload("Fatima Khan", relationship_type="Son / Daughter"),
         headers=caretaker_headers,
     )
     assert created.status_code == 200
@@ -176,16 +181,35 @@ def test_caretaker_creates_patient_and_phone_joins_with_code(client):
     assert new_code.status_code == 200
 
 
-def test_patient_account_cannot_password_login(client):
+def test_patient_account_signs_in_with_email_and_password(client):
     caretaker_headers, _, _ = register_and_login(client, role="caretaker")
-    created = client.post("/api/v1/care/patients/create", json={"name": "No Password"}, headers=caretaker_headers)
+    payload = patient_payload("With Password")
+    payload["email"] = payload["email"].upper()  # stored lower-case
+    created = client.post("/api/v1/care/patients/create", json=payload, headers=caretaker_headers)
+    assert created.status_code == 200, created.text
     patient_id = created.json()["patient"]["user_id"]
 
-    me = client.post("/api/v1/auth/join", json={"code": created.json()["join_code"]["code"]})
-    email = me.json()["email"]
-    login = client.post("/api/v1/auth/login", json={"email": email, "password": "anything"})
-    assert login.status_code == 401
-    assert patient_id == me.json()["id"]
+    wrong = client.post("/api/v1/auth/login", json={"email": payload["email"].lower(), "password": "anything"})
+    assert wrong.status_code == 401
+    login = client.post("/api/v1/auth/login", json={"email": payload["email"].lower(), "password": payload["password"]})
+    assert login.status_code == 200
+    assert login.json()["id"] == patient_id
+
+    # same email twice is refused
+    again = client.post("/api/v1/care/patients/create", json={**payload, "email": payload["email"].lower()}, headers=caretaker_headers)
+    assert again.status_code == 409
+
+
+def test_create_patient_requires_email_and_password(client):
+    caretaker_headers, _, _ = register_and_login(client, role="caretaker")
+    for body in (
+        {"name": "A"},
+        {"name": "A", "email": "a@example.com"},
+        {"name": "A", "email": "not-an-email", "password": "patient-pass-1"},
+        {"name": "A", "email": "a@example.com", "password": "123"},
+    ):
+        response = client.post("/api/v1/care/patients/create", json=body, headers=caretaker_headers)
+        assert response.status_code == 422, body
 
 
 # ── Reminders ────────────────────────────────────────────────────────────────

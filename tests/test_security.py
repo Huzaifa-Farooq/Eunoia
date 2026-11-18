@@ -1,3 +1,4 @@
+from tests.test_care import patient_payload
 import os
 import uuid
 
@@ -103,7 +104,7 @@ def test_link_code_guessing_is_blocked(client):
 
 def test_right_code_still_works_after_a_few_mistakes(client):
     caretaker_headers, _ = register_and_login(client, role="caretaker")
-    created = client.post("/api/v1/care/patients/create", json={"name": "Grandma"}, headers=caretaker_headers)
+    created = client.post("/api/v1/care/patients/create", json=patient_payload("Grandma"), headers=caretaker_headers)
     for _ in range(3):
         client.post("/api/v1/auth/join", json={"code": "000000"})
 

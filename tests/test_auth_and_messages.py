@@ -84,7 +84,8 @@ def test_send_message(client, auth_headers):
     data = response.json()
     assert data["conversation_id"] == conversation_id
     assert data["author_type"] == "agent"
-    assert data["content"] == "I've noted that down."
+    assert data["content"] == "I've noted that down. Status: Not started."
+    assert [m["status"] for m in data["referenced_memories"]] == ["not_started"]
 
 
 def test_send_audio_message(client, auth_headers):
