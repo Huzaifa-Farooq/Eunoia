@@ -21,3 +21,12 @@ class JoinWithCodeRequest(BaseModel):
 
 class RefreshTokenRequest(BaseModel):
     refresh_token: str
+
+
+class VerifyCodeRequest(BaseModel):
+    verification_token: str = Field(min_length=10, max_length=100)
+    code: str = Field(min_length=6, max_length=6)
+
+
+class ResendCodeRequest(BaseModel):
+    verification_token: str = Field(min_length=10, max_length=100)

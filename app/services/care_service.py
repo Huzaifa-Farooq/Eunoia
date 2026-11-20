@@ -91,6 +91,8 @@ class CareService:
             relationship_type: str | None,
             email: str | None = None,
             password: str | None = None,
+            hashed_password: str | None = None,
+            email_verified: bool = False,
         ) -> tuple[CareLink, LinkCode]:
         """Caretaker sets up the patient's account. They can sign in with the email and
         password, or on their phone with the one-time join code."""
@@ -101,9 +103,12 @@ class CareService:
         patient = self.user_repo.create_user(
             name=name.strip(),
             email=email or f"patient-{uuid.uuid4().hex[:12]}@{PATIENT_EMAIL_DOMAIN}",
-            hashed_password=hash_password(password) if password else None,
+            hashed_password=hashed_password or (hash_password(password) if password else None),
             role=UserRole.PATIENT,
         )
+        if email_verified:
+            patient.email_verified = True
+            self.db.commit()
         self.convo_repo.get_or_create_by_user_id(patient.id)
         link = self.link_repo.create(caretaker.id, patient.id, relationship_type)
         join_code = self._create_join_code(caretaker, patient)

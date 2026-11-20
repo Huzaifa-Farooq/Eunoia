@@ -24,6 +24,7 @@ from app.models import link_code
 from app.models import care_reminder
 from app.models import reminder_log
 from app.models import care_alert
+from app.models import email_code
 from app.core.config import Settings
 
 

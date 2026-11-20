@@ -299,6 +299,66 @@ def test_snooze_hides_reminder_for_ten_minutes(client, db_session, fixed_now):
     assert snoozed.json()["status"] == "snoozed"
 
 
+def test_snoozed_occurrence_reports_when_it_rings_again(client, db_session, fixed_now):
+    patient_headers, patient_id, caretaker_headers = create_linked_pair(client)
+    reminder = create_reminder(client, caretaker_headers, patient_id)
+    make_reminder_old(db_session, reminder["id"])
+    scheduled_for = datetime.combine(fixed_now.date(), time(8, 0)).isoformat()
+
+    client.post(
+        f"/api/v1/reminders/{reminder['id']}/respond",
+        json={"scheduled_for": scheduled_for, "action": "snooze"},
+        headers=patient_headers,
+    )
+    schedule = client.get("/api/v1/reminders/schedule", headers=patient_headers).json()
+    assert schedule[0]["status"] == "snoozed"
+    assert datetime.fromisoformat(schedule[0]["snoozed_until"]) == fixed_now + timedelta(minutes=10)
+
+
+def test_done_is_only_for_that_day(client, db_session, fixed_now):
+    """A daily reminder marked done today starts fresh tomorrow."""
+    patient_headers, patient_id, caretaker_headers = create_linked_pair(client)
+    reminder = create_reminder(client, caretaker_headers, patient_id)
+    make_reminder_old(db_session, reminder["id"])
+
+    today = client.get("/api/v1/reminders/schedule", headers=patient_headers).json()
+    client.post(
+        f"/api/v1/reminders/{reminder['id']}/respond",
+        json={"scheduled_for": today[0]["scheduled_for"], "action": "taken"},
+        headers=patient_headers,
+    )
+    assert client.get("/api/v1/reminders/schedule", headers=patient_headers).json()[0]["status"] == "done"
+
+    tomorrow = (fixed_now.date() + timedelta(days=1)).isoformat()
+    next_day = client.get(f"/api/v1/reminders/schedule?day={tomorrow}", headers=patient_headers).json()
+    assert len(next_day) == 1
+    assert next_day[0]["status"] == "upcoming"
+    assert next_day[0]["responded_at"] is None
+
+
+def test_missed_reminder_can_still_be_marked_done(client, db_session, monkeypatch):
+    patient_headers, patient_id, caretaker_headers = create_linked_pair(client)
+    reminder = create_reminder(client, caretaker_headers, patient_id, alert_after_minutes=30)
+    make_reminder_old(db_session, reminder["id"])
+    late = datetime.combine(date.today(), time(9, 0))
+    monkeypatch.setattr(ReminderService, "_now", lambda self: late)
+
+    schedule = client.get("/api/v1/reminders/schedule", headers=patient_headers).json()
+    assert schedule[0]["status"] == "missed"
+
+    taken = client.post(
+        f"/api/v1/reminders/{reminder['id']}/respond",
+        json={"scheduled_for": schedule[0]["scheduled_for"], "action": "taken"},
+        headers=patient_headers,
+    )
+    assert taken.status_code == 200
+    assert taken.json()["status"] == "done"
+
+    # reading the schedule again must not flip it back to missed
+    again = client.get("/api/v1/reminders/schedule", headers=patient_headers).json()
+    assert again[0]["status"] == "done"
+
+
 def test_respond_at_wrong_time_is_rejected(client, db_session, fixed_now):
     patient_headers, patient_id, caretaker_headers = create_linked_pair(client)
     reminder = create_reminder(client, caretaker_headers, patient_id)

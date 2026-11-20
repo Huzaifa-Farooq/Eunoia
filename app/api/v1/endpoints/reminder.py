@@ -9,7 +9,6 @@ from app.models.user import User
 from app.models.care_reminder import CareReminder
 from app.services.care_service import CareService
 from app.services.reminder_service import ReminderService
-from app.schemas.status import StatusUpdateRequest
 from app.schemas.reminder import (
     DeleteReminderRequest,
     ReminderCreateRequest,
@@ -36,7 +35,6 @@ def _to_response(reminder: CareReminder) -> ReminderResponse:
         alert_after_minutes=reminder.alert_after_minutes,
         has_voice=reminder.has_voice,
         is_active=reminder.is_active,
-        status=reminder.status or "not_started",
         created_at=reminder.created_at,
     )
 
@@ -82,22 +80,6 @@ def delete_reminder(
     return {"success": True}
 
 
-@router.post("/{reminder_id}/status", response_model=ReminderResponse)
-def update_reminder_status(
-    reminder_id: int,
-    payload: StatusUpdateRequest,
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    """Mark a reminder not started, in progress or completed."""
-    reminder = ReminderService(db).get_reminder(reminder_id)
-    _check_access(db, user, reminder.patient_id)
-    reminder.status = payload.status.value
-    db.commit()
-    db.refresh(reminder)
-    return _to_response(reminder)
-
-
 @router.get("/schedule", response_model=list[ReminderOccurrenceResponse])
 def get_schedule(
     patient_id: int | None = None,
@@ -118,7 +100,9 @@ def respond_to_reminder(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """The patient taps "I've taken it" or "Remind me in 10 minutes"."""
+    """The patient confirms one day's occurrence ("Mark as done") or snoozes it for 10 minutes.
+    Only that occurrence changes; the same reminder on other days is not affected.
+    A missed occurrence can still be marked done later."""
     return ReminderService(db).respond(
         patient_id=user.id,
         reminder_id=reminder_id,

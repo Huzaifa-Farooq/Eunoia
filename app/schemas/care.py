@@ -35,8 +35,22 @@ class CareLinkResponse(BaseModel):
 
 
 class CreatePatientResponse(BaseModel):
-    patient: CareLinkResponse
-    join_code: LinkCodeResponse
+    """Either the new account (patient + join_code), or, when email codes are on, a pending
+    verification: enter the code sent to the patient's email at /care/patients/verify."""
+
+    patient: CareLinkResponse | None = None
+    join_code: LinkCodeResponse | None = None
+    verification_required: bool = False
+    verification_token: str | None = None
+    purpose: str | None = None
+    email: str | None = None
+    expires_in_seconds: int | None = None
+    resend_after_seconds: int | None = None
+
+
+class VerifyPatientRequest(BaseModel):
+    verification_token: str = Field(min_length=10, max_length=100)
+    code: str = Field(min_length=6, max_length=6)
 
 
 class RemoveLinkRequest(BaseModel):

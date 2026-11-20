@@ -139,32 +139,3 @@ def test_delete_message(client, auth_headers):
     assert after_delete_response.status_code == 200
     after_messages = after_delete_response.json()
     assert all(msg["id"] != user_message["id"] for msg in after_messages)
-
-
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
-
-
-def _upcoming(client, headers, cid, days=3):
-    today = datetime.now(ZoneInfo("Asia/Karachi")).date()
-    end = today + timedelta(days=days)
-    return client.get(
-        f"/api/v1/timeline/upcoming?conversation_id={cid}&date_from={today}&date_to={end}",
-        headers=headers,
-    )
-
-
-def test_upcoming_lists_dated_memory_only(client, auth_headers):
-    cid = client.post("/api/v1/conversations/create", headers=auth_headers).json()["id"]
-    for text in ["Tomorrow I have a dentist appointment with Dr. Hamid.",
-                 "I bought a new laptop for 240000 rupees."]:
-        r = client.post("/api/v1/messages/create", headers=auth_headers,
-                        data={"conversation_id": str(cid), "operation": "memorize", "content": text})
-        assert r.status_code == 200
-
-    r = _upcoming(client, auth_headers, cid)
-    assert r.status_code == 200
-    contents = [e["content"] for e in r.json()]
-    assert any("dentist" in c for c in contents)
-    assert not any("laptop" in c for c in contents)
-

@@ -10,7 +10,13 @@ from app.models.care_link import CareLink
 from app.services.care_service import CareService, to_link_response, to_code_response, to_alert_response
 from app.services.alert_service import AlertService
 from app.services.message_service import MessageService
+import json
+
+from app.core.security import hash_password
+from app.models.email_code import EmailCodePurpose
+from app.services.email_code_service import EmailCodeService, pending_response, verification_enabled
 from app.schemas.care import (
+    VerifyPatientRequest,
     AddPatientMemoryRequest,
     CareLinkResponse,
     CreatePatientRequest,
@@ -98,9 +104,56 @@ def create_patient(
     db: Session = Depends(get_db),
     caretaker: User = Depends(require_caretaker),
 ):
-    """Creates the patient's account (email + password) and a one-time code to sign in their phone."""
+    """Creates the patient's account (email + password) and a one-time code to sign in their phone.
+    With email codes on, a code goes to the patient's email first; the account is created at
+    /care/patients/verify once that code is entered."""
+    if verification_enabled():
+        email = payload.email.strip().lower()
+        if db.query(User).filter(User.email == email).first():
+            raise HTTPException(status_code=409, detail="An account with this email already exists")
+        details = json.dumps({
+            "name": payload.name,
+            "relationship_type": payload.relationship_type,
+            "hashed_password": hash_password(payload.password),
+        })
+        row = EmailCodeService(db).start(EmailCodePurpose.PATIENT, email, caretaker.id, payload=details)
+        return CreatePatientResponse(**pending_response(row))
+
     link, join_code = CareService(db).create_patient(
         caretaker, payload.name, payload.relationship_type, email=payload.email, password=payload.password
+    )
+    return CreatePatientResponse(
+        patient=to_link_response(link, link.patient),
+        join_code=to_code_response(join_code),
+    )
+
+
+@router.post("/patients/verify", response_model=CreatePatientResponse)
+def verify_patient(
+    payload: VerifyPatientRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    caretaker: User = Depends(require_caretaker),
+):
+    """Creates the patient's account once the code sent to their email is entered."""
+    key = client_key(request)
+    code_attempt_limiter.check(key)
+    try:
+        row = EmailCodeService(db).verify(payload.verification_token, payload.code, (EmailCodePurpose.PATIENT,))
+    except HTTPException as exc:
+        if exc.status_code == 400:
+            code_attempt_limiter.record_failure(key)
+        raise
+    if row.user_id != caretaker.id:
+        raise HTTPException(status_code=403, detail="This code belongs to another caretaker")
+    details = json.loads(row.payload or "{}")
+    link, join_code = CareService(db).create_patient(
+        caretaker,
+        details.get("name") or "",
+        details.get("relationship_type"),
+        email=row.email,
+        hashed_password=details.get("hashed_password"),
+        email_verified=True,
     )
     return CreatePatientResponse(
         patient=to_link_response(link, link.patient),

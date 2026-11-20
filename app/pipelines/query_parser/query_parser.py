@@ -640,51 +640,6 @@ def _try_year_only(text):
     year = int(m.group(1))
     return _result(m.group(0), date(year, 1, 1), date(year, 12, 31), "whole year")
 
-# ── time extraction ──────────────────────────────────────────────────────────
-# A time is either 12-hour with am/pm ("4pm", "4:30 p.m.") or 24-hour with a
-# colon ("16:30"). A bare number like "8" or "15" is never a time.
-_TIME_RE = re.compile(
-    r"(?<![\d:/-])"
-    r"(?:"
-    r"(?P<h12>(?:0?[1-9]|1[0-2]))(?::(?P<m12>[0-5]\d))?\s*(?P<mer>[ap])\.?m\b\.?"   # 4pm / 4:30 p.m.
-    r"|"
-    r"(?P<h24>(?:[01]?\d|2[0-3])):(?P<m24>[0-5]\d)"                                  # 16:30
-    r")"
-    r"(?![\d:/])",
-    re.IGNORECASE,
-)
-
-
-def extract_time(text) -> dict:
-    """First clock time in the text as 'HH:MM' (24-hour), or no time."""
-    m = _TIME_RE.search(text)
-    if not m:
-        return {"time": None, "time_raw": None, "has_time": False}
-    if m.group("h12"):
-        h = int(m.group("h12")) % 12 + (12 if m.group("mer").lower() == "p" else 0)
-        mi = int(m.group("m12") or 0)
-    else:
-        h, mi = int(m.group("h24")), int(m.group("m24"))
-    return {"time": f"{h:02d}:{mi:02d}", "time_raw": m.group(0).strip(), "has_time": True}
-
-
-def merge_time(result: dict, text: str) -> dict:
-    """
-    Attach a time to a date result, but only for a single date. A date range
-    never carries a time, so ranges are left without one.
-    """
-    result.update({"time": None, "time_raw": None, "has_time": False, "datetime": None})
-    d_from, d_to = result.get("date_from"), result.get("date_to")
-    if not d_from or d_from != d_to:
-        return result
-    t = extract_time(text)
-    result.update(t)
-    if t["has_time"]:
-        result["datetime"] = f"{d_from}T{t['time']}"
-        result["is_future"] = datetime.fromisoformat(result["datetime"]) > datetime.now()
-    return result
-
-
 # ── main pipeline ─────────────────────────────────────────────────────────────
 
 def extract_date_range(text) -> dict:
@@ -708,10 +663,9 @@ def extract_date_range(text) -> dict:
         result = handler(text)
         if result:
             result["matched"] = True
-            return merge_time(result, text)
+            return result
 
-    # No date, but there may still be a time ("remind me at 4pm") -> assume today
-    no_date = {
+    return {
         "raw_match": None,
         "label":     "no date found",
         "date_from": None,
@@ -719,11 +673,7 @@ def extract_date_range(text) -> dict:
         "is_range":  False,
         "is_future": False,
         "matched":   False,
-        "datetime": None,
-        "time": None,
-        "time_raw": None,
     }
-    return no_date
 
 
 def extract_topic_keywords(text):
@@ -738,7 +688,6 @@ def extract_topic_keywords(text):
         "morning", "evening", "tonight", "time",
     }
     # Remove punctuation, lowercase, split
-    text = _TIME_RE.sub(" ", text)
     cleaned = re.sub(r"[^\w\s]", " ", text.lower())
     tokens  = cleaned.split()
     keywords = [t for t in tokens if t not in STOPWORDS and len(t) > 2 and not t.isdigit()]
@@ -777,7 +726,7 @@ def parse_query(text):
     Returns:
     {
         "original_query" ,
-        "date"           : { raw_match, label, date_from, date_to, time, datetime, ... },
+        "date"           : { raw_match, label, date_from, date_to, ... },
         "topics"         : [ "exams", "data science", ... ],
         "labels"         : [ "label1", "label2", ... ],
         "intent"         : "recall" | "summarize" | "delete" | "log"

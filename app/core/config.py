@@ -16,6 +16,19 @@ class Settings(BaseSettings):
     RUNPOD_ENDPOINT_ID: str
     RUNPOD_MODEL_NAME: str = "qwen/qwen2.5-7b-instruct"
 
+    # ── Email (caretaker reports). Leave SMTP_HOST empty to turn emailing off.
+    SMTP_HOST: str | None = None
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str | None = None
+    SMTP_PASSWORD: str | None = None
+    SMTP_FROM: str | None = None          # defaults to SMTP_USERNAME
+    SMTP_STARTTLS: bool = True            # port 587
+    SMTP_SSL: bool = False                # port 465
+
+    # 6-digit email codes on sign up, login and when a caretaker creates a patient account.
+    # Without SMTP_HOST the code is written to the server log instead (for local testing).
+    EMAIL_VERIFICATION_ENABLED: bool = True
+
     @property
     def DATABASE_URL(self) -> str:
         return self.DB_URL

@@ -49,7 +49,6 @@ class ReminderResponse(BaseModel):
     alert_after_minutes: int
     has_voice: bool
     is_active: bool
-    status: str = "not_started"
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -67,6 +66,7 @@ class ReminderOccurrenceResponse(BaseModel):
     has_voice: bool
     created_by_name: str | None = None
     responded_at: datetime | None = None
+    snoozed_until: datetime | None = None  # set while status is "snoozed"
 
 
 class ReminderRespondRequest(BaseModel):

@@ -13,11 +13,13 @@ from app.models.link_code import LinkCode
 from app.models.care_reminder import CareReminder
 from app.models.reminder_log import ReminderLog
 from app.models.care_alert import CareAlert
+from app.models.email_code import EmailCode
 
 
 settings = Settings()
 
-engine = create_engine(settings.DATABASE_URL, future=True)
+# pre-ping: reconnect quietly if Postgres was restarted (e.g. Docker went idle)
+engine = create_engine(settings.DATABASE_URL, future=True, pool_pre_ping=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 def get_db():

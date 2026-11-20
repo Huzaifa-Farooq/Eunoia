@@ -136,16 +136,18 @@ class ReminderService:
             log: ReminderLog | None,
             now: datetime,
         ) -> ReminderOccurrenceResponse:
+        status = self._status(reminder, scheduled_for, log, now)
         return ReminderOccurrenceResponse(
             reminder_id=reminder.id,
             title=reminder.title,
             details=reminder.details,
             scheduled_for=scheduled_for,
-            status=self._status(reminder, scheduled_for, log, now),
+            status=status,
             requires_confirmation=reminder.requires_confirmation,
             has_voice=reminder.has_voice,
             created_by_name=reminder.created_by.name if reminder.created_by else None,
             responded_at=log.responded_at if log else None,
+            snoozed_until=log.snoozed_until if log and status == OccurrenceStatus.SNOOZED else None,
         )
 
     def day_schedule(self, patient_id: int, day: date | None = None) -> list[ReminderOccurrenceResponse]:

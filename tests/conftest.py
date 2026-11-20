@@ -12,9 +12,13 @@ from sqlalchemy.pool import StaticPool
 os.environ.setdefault("DB_URL", "sqlite://")
 os.environ.setdefault("SECRET_KEY", "test-secret-key")
 os.environ.setdefault("ALGORITHM", "HS256")
+os.environ.setdefault("PINECONE_API_KEY", "test-pinecone-key")
 os.environ.setdefault("ACCESS_TOKEN_EXPIRE_MINUTES", "30")
 os.environ.setdefault("REFRESH_TOKEN_EXPIRE_DAYS", "7")
 os.environ.setdefault("FILE_STORAGE_PATH", "./tmp_test_storage")
+# Most tests sign in directly; tests/test_email_codes.py switches verification on.
+os.environ.setdefault("EMAIL_VERIFICATION_ENABLED", "false")
+os.environ.setdefault("SMTP_HOST", "")
 
 from app.main import app
 from app.core.rate_limit import code_attempt_limiter

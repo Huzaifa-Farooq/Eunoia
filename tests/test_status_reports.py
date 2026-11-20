@@ -20,7 +20,7 @@ def _make_event(db_session, user_id, when, status="not_started"):
     return message.id
 
 
-def test_reminder_status_update_and_list_without_patient_id(client):
+def test_reminder_list_without_patient_id_has_no_permanent_status(client):
     headers, user_id, _ = register_and_login(client)
     created = client.post(
         "/api/v1/reminders/create",
@@ -28,18 +28,15 @@ def test_reminder_status_update_and_list_without_patient_id(client):
         headers=headers,
     )
     assert created.status_code == 200
-    assert created.json()["status"] == "not_started"
-
-    updated = client.post(f"/api/v1/reminders/{created.json()['id']}/status", json={"status": "in_progress"}, headers=headers)
-    assert updated.status_code == 200
-    assert updated.json()["status"] == "in_progress"
+    assert "status" not in created.json()
 
     listed = client.get("/api/v1/reminders/", headers=headers)
     assert listed.status_code == 200
-    assert [r["status"] for r in listed.json()] == ["in_progress"]
+    assert [r["id"] for r in listed.json()] == [created.json()["id"]]
 
-    bad = client.post(f"/api/v1/reminders/{created.json()['id']}/status", json={"status": "nope"}, headers=headers)
-    assert bad.status_code == 422
+    # the old "mark the whole reminder completed forever" endpoint is gone
+    gone = client.post(f"/api/v1/reminders/{created.json()['id']}/status", json={"status": "completed"}, headers=headers)
+    assert gone.status_code in (404, 405)
 
 
 def test_message_status_owner_caretaker_and_stranger(client, db_session):

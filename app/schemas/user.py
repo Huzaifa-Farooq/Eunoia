@@ -6,6 +6,8 @@ class UserResponse(BaseModel):
     name: str | None
     email: str
     role: str
+    email_daily_report: bool = False
+    email_weekly_report: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -17,3 +19,14 @@ class UpdateProfileRequest(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str
     new_password: str = Field(min_length=6)
+
+
+class ReportEmailSettingsRequest(BaseModel):
+    """Leave a field out to keep its current value."""
+
+    daily: bool | None = None
+    weekly: bool | None = None
+
+
+class SendTestReportRequest(BaseModel):
+    period: str = Field(default="daily", pattern="^(daily|weekly)$")

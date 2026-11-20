@@ -1,6 +1,6 @@
 import enum
 
-from sqlalchemy import Column, Integer, String, Enum
+from sqlalchemy import Boolean, Column, Integer, String, Enum
 from app.db.base_class import Base
 
 
@@ -23,3 +23,8 @@ class User(Base):
         default=UserRole.USER,
         server_default=UserRole.USER.name,
     )
+    # Caretakers: email an Excel report of each patient (sent by the scheduler, see app/scheduler.py)
+    email_daily_report = Column(Boolean, nullable=False, default=False, server_default="false")
+    email_weekly_report = Column(Boolean, nullable=False, default=False, server_default="false")
+    # Proved by entering an emailed code (existing accounts were marked verified by the migration)
+    email_verified = Column(Boolean, nullable=False, default=False, server_default="false")
