@@ -20,6 +20,7 @@ from app.services.email_sender import email_configured, send_email
 
 logger = get_logger(__name__)
 
+verification_enabled = lambda: settings.EMAIL_VERIFICATION_ENABLED
 CODE_TTL = timedelta(minutes=10)
 RESEND_AFTER = timedelta(seconds=30)
 MAX_ATTEMPTS = 5
@@ -34,10 +35,6 @@ _REASONS = {
     EmailCodePurpose.LOGIN: "to sign in to Eunoia",
     EmailCodePurpose.PATIENT: "so your caretaker can finish setting up your Eunoia account",
 }
-
-
-def verification_enabled() -> bool:
-    return settings.EMAIL_VERIFICATION_ENABLED
 
 
 class EmailCodeService:

@@ -74,7 +74,7 @@ def send_test_report(
         patients = EmailReportService(db).send_to_caretaker(user, ReportKind(payload.period))
     except EmailNotConfigured as e:
         raise HTTPException(status_code=503, detail=str(e))
-    except Exception:
+    except Exception as e:
         raise HTTPException(status_code=502, detail="The email could not be sent. Check the server's SMTP settings.")
     if patients == 0:
         raise HTTPException(status_code=400, detail="You are not caring for anyone yet, so there is nothing to report.")

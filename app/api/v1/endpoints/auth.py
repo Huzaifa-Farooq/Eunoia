@@ -24,7 +24,7 @@ from app.schemas.auth import (
 from app.core.security import hash_password
 from app.models.email_code import EmailCodePurpose
 from app.models.user import User
-from app.services.email_code_service import EmailCodeService, pending_response, verification_enabled
+from app.services.email_code_service import EmailCodeService, pending_response
 
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -56,9 +56,6 @@ def login(
     if not user:
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    if verification_enabled():
-        # Second step: a code to the account's email. Tokens come from /auth/verify-code.
-        return pending_response(EmailCodeService(db).start(EmailCodePurpose.LOGIN, user.email, user.id))
     return _signed_in(user)
 
 
@@ -68,16 +65,6 @@ def register(
     db: Session = Depends(get_db),
     ):
     service = AuthService(db)
-    if verification_enabled():
-        existing = service.repository.get_user_by_email(data.email)
-        if existing and not existing.email_verified:
-            # never confirmed (e.g. a typo sign-up): whoever can read the inbox may take it over
-            existing.name = data.name
-            existing.hashed_password = hash_password(data.password)
-            existing.role = UserRole(data.role)
-            db.commit()
-            return {"id": existing.id, "name": existing.name, "role": existing.role.value,
-                    **pending_response(EmailCodeService(db).start(EmailCodePurpose.SIGNUP, existing.email, existing.id))}
     try:
         user = service.register_user(
             name=data.name,
@@ -88,10 +75,8 @@ def register(
     except UserAlreadyExistsException:
         raise HTTPException(status_code=400, detail="User already exists")
 
-    if verification_enabled():
-        return {"id": user.id, "name": user.name, "role": user.role.value,
+    return {"id": user.id, "name": user.name, "role": user.role.value,
                 **pending_response(EmailCodeService(db).start(EmailCodePurpose.SIGNUP, user.email, user.id))}
-    return {"id": user.id, "name": user.name, "email": user.email, "role": user.role.value}
 
 
 @router.post("/verify-code")
@@ -100,7 +85,7 @@ def verify_code(
     request: Request,
     db: Session = Depends(get_db),
     ):
-    """Finishes sign up or login with the code from the email. Returns the sign-in tokens."""
+    """Finishes sign up with the code from the email. Returns the sign-in tokens."""
     key = client_key(request)
     code_attempt_limiter.check(key)
     try:

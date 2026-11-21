@@ -48,7 +48,6 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.run_now:
-        print(send_reports(args.run_now))
         return
 
     scheduler = build_scheduler()
