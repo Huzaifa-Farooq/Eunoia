@@ -49,11 +49,12 @@ def test_settings_toggle(client):
 
 
 def test_daily_report_workbook_has_reminder_status(client, db_session, monkeypatch):
-    _, _, _, patient_id = _setup(client, db_session, monkeypatch)
+    _, caretaker_id, _, patient_id = _setup(client, db_session, monkeypatch)
     patient = db_session.get(User, patient_id)
+    caretaker = db_session.get(User, caretaker_id)
     yesterday = date.today() - timedelta(days=1)
 
-    report = EmailReportService(db_session).build_patient_report(patient, yesterday, yesterday)
+    report = EmailReportService(db_session).build_patient_report(patient, yesterday, yesterday, caretaker)
     assert (report.total, report.done, report.missed) == (1, 1, 0)
 
     wb = load_workbook(BytesIO(report.content))
@@ -65,10 +66,11 @@ def test_daily_report_workbook_has_reminder_status(client, db_session, monkeypat
 
 
 def test_weekly_report_marks_unconfirmed_days_missed(client, db_session, monkeypatch):
-    _, _, _, patient_id = _setup(client, db_session, monkeypatch)
+    _, caretaker_id, _, patient_id = _setup(client, db_session, monkeypatch)
     patient = db_session.get(User, patient_id)
+    caretaker = db_session.get(User, caretaker_id)
     start = date.today() - timedelta(days=3)  # reminder exists from 3 days ago
-    report = EmailReportService(db_session).build_patient_report(patient, start, date.today() - timedelta(days=1))
+    report = EmailReportService(db_session).build_patient_report(patient, start, date.today() - timedelta(days=1), caretaker)
     assert report.done == 1
     assert report.missed == report.total - 1 >= 1
 
