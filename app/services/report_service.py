@@ -38,13 +38,21 @@ class ReportService:
         self.db = db
         self.reminders = ReminderService(db)
 
-    def build(self, patient_id: int, period: ReportPeriod, offset: int = 0) -> ReportResponse:
+    def build(
+            self,
+            patient_id: int,
+            period: ReportPeriod,
+            offset: int = 0,
+            reminders_created_by_id: int | None = None,
+        ) -> ReportResponse:
+        """With `reminders_created_by_id` (a caretaker), only that caretaker's reminders and the
+        memories/events they added are counted."""
         now = datetime.now()
         start, end = period_range(period, offset, now.date())
         days = {start + timedelta(days=i): ReportDay(day=start + timedelta(days=i)) for i in range((end - start).days + 1)}
 
         # ── events: memories with a real date inside the period
-        rows = (
+        query = (
             self.db.query(Message)
             .join(Conversation, Conversation.id == Message.conversation_id)
             .filter(
@@ -54,9 +62,10 @@ class ReportService:
                 Message.action_date_start >= datetime.combine(start, time.min),
                 Message.action_date_start <= datetime.combine(end, time.max),
             )
-            .order_by(Message.action_date_start.asc(), Message.id.asc())
-            .all()
         )
+        if reminders_created_by_id is not None:
+            query = query.filter(Message.added_by_user_id == reminders_created_by_id)
+        rows = query.order_by(Message.action_date_start.asc(), Message.id.asc()).all()
         event_totals = EventTotals()
         event_items: list[ReportEvent] = []
         for m in rows:
@@ -77,7 +86,7 @@ class ReportService:
         for day_date, day in days.items():
             if day_date > now.date():
                 continue
-            for occ in self.reminders.day_schedule(patient_id, day_date):
+            for occ in self.reminders.day_schedule(patient_id, day_date, created_by_id=reminders_created_by_id):
                 if occ.status == OccurrenceStatus.DONE:
                     result = "completed"
                 elif occ.status == OccurrenceStatus.MISSED or day_date < now.date():

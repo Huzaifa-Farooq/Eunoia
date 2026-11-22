@@ -6,6 +6,7 @@ from app.core.logging import get_logger
 
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.message_repository import MessageRepository
+from app.repositories.care_reminder_repository import CareReminderRepository
 
 from app.services.audio_file_service import AudioFileService
 from app.services.memory_service import MemoryService
@@ -13,6 +14,7 @@ from app.services.memory_service import MemoryService
 from app.models.message import Message, AuthorType, MessageType
 
 from app.pipelines.query_parser.query_parser import parse_query
+from app.pipelines.query_parser.reminder_parser import describe_schedule
 from app.schemas.status import status_label
 
 
@@ -23,6 +25,7 @@ class MessageService:
     def __init__(self, db: Session):
         self.convo_repo = ConversationRepository(db)
         self.msg_repo = MessageRepository(db)
+        self.reminder_repo = CareReminderRepository(db)
         self.audio_file_service = AudioFileService(db)
         self.memory_service = MemoryService(db)
 
@@ -79,6 +82,38 @@ class MessageService:
         if user_msg.is_past_event:
             reply += " This event's date has already passed, so update its status if it's done."
         return reply
+
+    def _create_reminder_from_message(
+            self,
+            conversation_id: int,
+            schedule: dict,
+            created_by_id: int,
+            source_message_id: int,
+        ) -> str | None:
+        """Creates the reminder a memorized message describes (it had a day and a time).
+        Returns a line for the reply, e.g. "I've also set a reminder: Call mom, every Sunday at 5:00 PM."""
+        conversation = self.convo_repo.get(conversation_id)
+        if not conversation:
+            return None
+        try:
+            reminder = self.reminder_repo.create(
+                patient_id=conversation.user_id,
+                created_by_id=created_by_id,
+                title=schedule["title"],
+                details=None,
+                time_of_day=schedule["time_of_day"],
+                repeat_days=schedule["repeat_days"],
+                requires_confirmation=True,
+                alert_if_missed=True,
+                alert_after_minutes=30,
+                scheduled_date=schedule["scheduled_date"],
+                source_message_id=source_message_id,
+            )
+        except Exception as exc:  # the memory is saved either way
+            logger.warning("Could not create reminder from message conversation_id={} error={}", conversation_id, exc)
+            return None
+        logger.info("Reminder created from message reminder_id={} patient_id={}", reminder.id, reminder.patient_id)
+        return f"I've also set a reminder: {reminder.title}, {describe_schedule(schedule)}."
 
     def _normalize_operation(self, operation: str) -> str:
         normalized = (operation or "").strip().lower()
@@ -238,10 +273,19 @@ class MessageService:
                 memory_id=user_msg.id,
                 memory=user_text,
             )
+            reply = self._memorize_reply(user_msg)
+            # "every sunday at 5PM", "12 September 2PM": a day and a time also make a reminder
+            schedule = parsed.get("reminder")
+            if schedule:
+                reminder_line = self._create_reminder_from_message(
+                    conversation_id, schedule, created_by_id=added_by_user_id or user_id, source_message_id=user_msg.id
+                )
+                if reminder_line:
+                    reply += " " + reminder_line
             return self._save_agent_message(
                 conversation_id=conversation_id,
                 user_message_id=user_msg.id,
-                content=self._memorize_reply(user_msg),
+                content=reply,
                 referenced_user_message_ids=[user_msg.id],
             )
 

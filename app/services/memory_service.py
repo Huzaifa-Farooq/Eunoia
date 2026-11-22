@@ -1,4 +1,5 @@
 import re
+from datetime import date
 
 from sqlalchemy.orm import Session
 
@@ -10,6 +11,7 @@ from app.models.message import AuthorType
 from app.schemas.memory import DateRangeFilter, MemoryQueryFilters
 from app.services.response_generator_service import ResponseGenerator
 from app.schemas.status import status_label
+from app.pipelines.query_parser.reminder_parser import describe_schedule
 
 logger = get_logger(__name__)
 
@@ -24,6 +26,8 @@ RECALL_RERANK_MIN = -9.0
 SUMMARY_RERANK_MIN = -10.5
 RECALL_MAX_RESULTS = 8
 SUMMARY_MAX_RESULTS = 20
+MAX_REMINDERS = 10            # reminders added to a date-range answer
+MAX_REMINDER_TIMES = 10       # occurrences listed per reminder
 
 _MONTHS = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 _WEEKDAYS = r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
@@ -89,6 +93,7 @@ def clean_query(text: str) -> str:
 
 class MemoryService:
     def __init__(self, db: Session):
+        self.db = db
         self.embedder = Embeddings()
         self.reranker = MemoryReranker()
         self.repository = MessageEmbeddingRepository(db)
@@ -307,6 +312,58 @@ class MemoryService:
         kept = [m for m in ranked if m["rerank"]["cross_encoder_score"] > min_score]
         return kept[:max_results]
 
+    def _reminders_in_range(
+            self,
+            user_id: int,
+            date_from: str | None,
+            date_to: str | None,
+            search_text: str,
+            timeline: bool,
+            min_score: float,
+        ) -> list[dict]:
+        """The user's reminders that happen in the asked date range, each as
+        {"reminder", "schedule", "occurrences"}. With a topic ("doctor next week"), only the
+        reminders whose title matches it; a bare date question ("what's on next week") gets all."""
+        if not (date_from or date_to):
+            return []
+        # imported here: ReminderService is only needed for date-range questions
+        from app.services.reminder_service import ReminderService
+
+        start = date.fromisoformat(date_from or date_to)
+        end = date.fromisoformat(date_to or date_from)
+        found = ReminderService(self.db).occurrences_between(user_id, start, end)
+        if not found:
+            return []
+
+        items = [
+            {
+                "reminder": reminder,
+                "schedule": describe_schedule({
+                    "time_of_day": reminder.time_of_day,
+                    "repeat_days": reminder.repeat_day_list,
+                    "scheduled_date": reminder.scheduled_date,
+                }),
+                "occurrences": occurrences,
+            }
+            for reminder, occurrences in found
+        ]
+        if not timeline:
+            candidates = [
+                {"id": str(i), "metadata": {"memory_text": item["reminder"].title}} for i, item in enumerate(items)
+            ]
+            ranked = self.reranker.rerank(query_text=search_text, matches=candidates)
+            items = [items[int(m["id"])] for m in ranked if m["rerank"]["cross_encoder_score"] > min_score]
+
+        logger.info("Reminders in range {}..{}: {}", start, end, [i["reminder"].id for i in items])
+        return items[:MAX_REMINDERS]
+
+    @staticmethod
+    def _reminder_line(item: dict) -> str:
+        times = ", ".join(
+            f"{o.scheduled_for:%a %d %b}: {o.status.value}" for o in item["occurrences"][:MAX_REMINDER_TIMES]
+        )
+        return f"- Reminder: {item['reminder'].title}, {item['schedule']} ({times})"
+
     def _run(
             self,
             mode: str,
@@ -353,15 +410,25 @@ class MemoryService:
             matches = self._rerank_and_trim(search_text, retrieval["matches"], min_score, max_results)
             logger.info("default mode: returning {}", matches)
 
+        # Date-range questions also cover reminders in that range. A reminder made from a message
+        # ("call mom every sunday at 5PM") is left out when that message is already in the answer.
+        date_fallback = retrieval["date_fallback"]
+        reminders = self._reminders_in_range(user_id, date_from, date_to, search_text, timeline, min_score)
+        if reminders and date_fallback:
+            matches, date_fallback = [], False  # the range has reminders: skip unrelated older memories
+        matched_ids = {int(m["id"]) for m in matches}
+        reminders = [r for r in reminders if r["reminder"].source_message_id not in matched_ids]
+
         diagnostics = {
             "date_filter_used": retrieval["date_filter_used"],
             "retrieval_stage": "hybrid",
             "candidates": len(retrieval["matches"]),
             "kept_after_rerank": len(matches),
+            "reminders": len(reminders),
             "reranker": "cross_encoder",
         }
 
-        if not matches:
+        if not matches and not reminders:
             return {
                 "answer": not_found,
                 "referenced_user_message_ids": [],
@@ -372,13 +439,13 @@ class MemoryService:
             f"- ({(m['metadata'].get('created_at') or '')[:10]}) {m['metadata'].get('memory_text') or ''}"
             f" [{status_label(m['metadata'].get('status'))}]"
             for m in matches
-        ]
+        ] + [self._reminder_line(r) for r in reminders]
 
         ai_answer = None
         try:
             # The LLM gets the ORIGINAL question, not the cleaned one.
             ai_answer = ResponseGenerator().generate_answer(
-                query_text=query_text, matches=matches, mode=mode
+                query_text=query_text, matches=matches, mode=mode, reminders=reminders
             )
         except Exception:
             logger.exception("ResponseGenerator failed; falling back to raw listing")
@@ -386,7 +453,7 @@ class MemoryService:
         header = "Here is what I recalled:" if mode == "recall" else "Here is a combined view of the most relevant memories:"
         answer = ai_answer or (header + "\n" + "\n".join(lines))
 
-        if retrieval["date_fallback"]:
+        if date_fallback:
             answer = "I found nothing from that time window, but here is something related:\n\n" + answer
 
         return {

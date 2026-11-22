@@ -110,6 +110,9 @@ def update_message_status(
     convo = db.get(Conversation, message.conversation_id)
     if convo is None or not CareService(db).can_manage_patient(user, convo.user_id):
         raise HTTPException(status_code=403, detail="Access to this memory is forbidden")
+    if convo.user_id != user.id and message.added_by_user_id != user.id:
+        # caretakers only reach the memories they added for the patient
+        raise HTTPException(status_code=403, detail="Access to this memory is forbidden")
     message.status = payload.status.value
     db.commit()
     db.refresh(message)

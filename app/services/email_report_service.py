@@ -11,7 +11,6 @@ from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from enum import Enum
 from io import BytesIO
-import pandas as pd
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -59,15 +58,6 @@ class PatientReport:
     total: int
     done: int
     missed: int
-
-
-@dataclass
-class CombinedPatientReport:
-    start: date
-    end: date
-    filename: str
-    content: bytes
-    total_patients: int
 
 
 def report_range(kind: ReportKind, now: datetime) -> tuple[date, date]:
@@ -128,325 +118,94 @@ class EmailReportService:
 
     # ── Excel ──────────────────────────────────────────────────────────────
 
-    def collect_all_patient_data(self, patients, start, end):
-
+    def build_patient_report(self, patient: User, start: date, end: date, caretaker: User) -> PatientReport:
+        """Only reminders `caretaker` created for the patient; the patient's own reminders are left out."""
         today = self._now().date()
-        data = []
+        rows = []
+        for i in range((end - start).days + 1):
+            day = start + timedelta(days=i)
+            if day > today:
+                break
+            for occ in self.reminders.day_schedule(patient.id, day, created_by_id=caretaker.id):
+                rows.append((day, occ, _status_label(occ.status, day, today)))
 
-        for patient in patients:
-
-            patient_data = {
-                "patient_id": patient.id,
-                "patient_name": patient.name or patient.email,
-                "date": [],
-                "day": [],
-                "time": [],
-                "reminder": [],
-                "details": [],
-                "status": [],
-                "confirmed_at": [],
-                "set_by": []
-            }
-
-            for i in range((end - start).days + 1):
-                day = start + timedelta(days=i)
-
-                if day > today:
-                    break
-
-                for occ in self.reminders.day_schedule(patient.id, day):
-
-                    status = _status_label(occ.status, day, today)
-
-                    patient_data["date"].append(day)
-                    patient_data["day"].append(DAY_NAMES[day.weekday()])
-                    patient_data["time"].append(_fmt_time(occ.scheduled_for))
-                    patient_data["reminder"].append(occ.title)
-                    patient_data["details"].append(occ.details or "")
-                    patient_data["status"].append(status)
-                    patient_data["confirmed_at"].append(
-                        _fmt_time(occ.responded_at) if status == "Done" else ""
-                    )
-                    patient_data["set_by"].append(
-                        occ.created_by_name or ""
-                    )
-
-            # Calculate after collecting all reminder occurrences
-            statuses = patient_data["status"]
-
-            total = len(statuses)
-            done = statuses.count("Done")
-            missed = statuses.count("Missed")
-            pending = total - done - missed
-
-            patient_data.update({
-                "total": total,
-                "done": done,
-                "missed": missed,
-                "pending": pending,
-                "completion_percentage": (
-                    round(done / total * 100, 2) if total else 0
-                )
-            })
-
-            data.append(patient_data)
-
-        return data
-
-    def build_patients_report(
-        self,
-        patients_data: list,
-        start: date,
-        end: date
-    ) -> CombinedPatientReport:
-
-        df = pd.DataFrame(patients_data)
+        total = len(rows)
+        done = sum(1 for *_, label in rows if label == "Done")
+        missed = sum(1 for *_, label in rows if label == "Missed")
+        name = patient.name or patient.email
+        period = start.strftime("%d %b %Y") if start == end else f"{start:%d %b} – {end:%d %b %Y}"
 
         wb = Workbook()
 
-        # --------------------------------------------------
-        # 1. OVERVIEW SHEET
-        # --------------------------------------------------
-
+        # Summary
         ws = wb.active
-        ws.title = "Overview"
-
-        period = (
-            start.strftime("%d %b %Y")
-            if start == end
-            else f"{start:%d %b %Y} - {end:%d %b %Y}"
-        )
-
-        ws.append(["Eunoia Care Report"])
-        ws["A1"].font = Font(bold=True, size=16)
-
-        ws.append(["Report Period", period])
-        ws.append([
-            "Generated",
-            self._now().strftime("%d %b %Y, %I:%M %p")
-        ])
-
+        ws.title = "Summary"
+        ws.append(["Eunoia care report"])
+        ws["A1"].font = Font(bold=True, size=14)
         ws.append([])
+        for label, value in [
+            ("Patient", name),
+            ("Period", period),
+            ("Reminders scheduled", total),
+            ("Done", done),
+            ("Missed", missed),
+            ("Other (still open)", total - done - missed),
+            ("Completion rate", f"{round(done * 100 / total)}%" if total else "–"),
+            ("Generated", self._now().strftime("%d %b %Y, %I:%M %p")),
+        ]:
+            ws.append([label, value])
+            ws.cell(row=ws.max_row, column=1).font = Font(bold=True)
+        ws.column_dimensions["A"].width = 24
+        ws.column_dimensions["B"].width = 34
 
-        overview_headers = [
-            "Patient ID",
-            "Patient Name",
-            "Total Reminders",
-            "Completed",
-            "Missed",
-            "Pending",
-            "Completion %"
-        ]
-
-        ws.append(overview_headers)
-
-        # Style overview headers (row 5)
-        for cell in ws[5]:
-            cell.font = Font(bold=True, color=HEADER_TEXT)
-            cell.fill = PatternFill("solid", fgColor=HEADER_FILL)
-            cell.alignment = Alignment(vertical="center")
-
-        # Overall totals
-        total_reminders = int(df["total"].sum()) if not df.empty else 0
-        total_done = int(df["done"].sum()) if not df.empty else 0
-        total_missed = int(df["missed"].sum()) if not df.empty else 0
-        total_pending = int(df["pending"].sum()) if not df.empty else 0
-
-        # Add one row per patient
-        for _, patient in df.iterrows():
-
+        # Every occurrence and how it went
+        ws = wb.create_sheet("Reminders")
+        self._header(ws, ["Date", "Day", "Time", "Reminder", "Details", "Status", "Confirmed at", "Set by"])
+        for day, occ, label in rows:
             ws.append([
-                patient["patient_id"],
-                patient["patient_name"],
-                int(patient["total"]),
-                int(patient["done"]),
-                int(patient["missed"]),
-                int(patient["pending"]),
-                f'{patient["completion_percentage"]}%'
+                day.strftime("%d %b %Y"),
+                DAY_NAMES[day.weekday()],
+                _fmt_time(occ.scheduled_for),
+                occ.title,
+                occ.details or "",
+                label,
+                _fmt_time(occ.responded_at) if label == "Done" else "",
+                occ.created_by_name or "",
             ])
+            fill = STATUS_FILLS.get(label)
+            if fill:
+                ws.cell(row=ws.max_row, column=6).fill = PatternFill("solid", fgColor=fill)
+        if not rows:
+            ws.append(["No reminders were scheduled in this period."])
+        self._widths(ws, [14, 7, 10, 30, 30, 18, 14, 18])
 
-        # Add overall totals row
-        if not df.empty:
+        # The reminders as they are set up now
+        ws = wb.create_sheet("Reminder setup")
+        self._header(ws, ["Reminder", "Details", "Time", "Repeats", "Asks to confirm", "Alert if missed after"])
+        active = (
+            self.db.query(CareReminder)
+            .filter_by(patient_id=patient.id, created_by_id=caretaker.id, is_active=True)
+            .order_by(CareReminder.time_of_day.asc())
+            .all()
+        )
+        for r in active:
             ws.append([
-                "",
-                "TOTAL",
-                total_reminders,
-                total_done,
-                total_missed,
-                total_pending,
-                (
-                    f"{round(total_done / total_reminders * 100, 2)}%"
-                    if total_reminders else "0%"
-                )
+                r.title,
+                r.details or "",
+                _fmt_time(datetime.combine(start, r.time_of_day)),
+                f"Once on {r.scheduled_date:%d %b %Y}" if r.is_one_time else _repeat_label(r.repeat_day_list),
+                "Yes" if r.requires_confirmation else "No",
+                f"{r.alert_after_minutes} min" if r.alert_if_missed else "Off",
             ])
-
-            for cell in ws[ws.max_row]:
-                cell.font = Font(bold=True)
-                cell.fill = PatternFill("solid", fgColor="DCE6F1")
-
-        self._widths(ws, [14, 25, 18, 15, 15, 15, 18])
-
-        ws.freeze_panes = "A6"
-        ws.auto_filter.ref = f"A5:G{ws.max_row - 1 if not df.empty else 5}"
-
-        # --------------------------------------------------
-        # 2. INDIVIDUAL PATIENT SHEETS
-        # --------------------------------------------------
-
-        used_sheet_names = {"Overview"}
-
-        for _, patient in df.iterrows():
-
-            patient_name = str(patient["patient_name"])
-
-            # Excel sheet names:
-            # - Maximum 31 characters
-            # - Cannot contain: \ / * ? : [ ]
-            safe_name = re.sub(
-                r'[\\/*?:\[\]]',
-                '',
-                patient_name
-            ).strip()
-
-            safe_name = safe_name[:31] or f"Patient_{patient['patient_id']}"
-
-            # Ensure unique worksheet names
-            sheet_name = safe_name
-            counter = 1
-
-            while sheet_name in used_sheet_names:
-                suffix = f"_{counter}"
-                sheet_name = safe_name[:31 - len(suffix)] + suffix
-                counter += 1
-
-            used_sheet_names.add(sheet_name)
-
-            patient_ws = wb.create_sheet(sheet_name)
-
-            # Patient heading
-            patient_ws.append([f"Patient Report - {patient_name}"])
-            patient_ws["A1"].font = Font(bold=True, size=16)
-
-            patient_ws.append(["Patient ID", patient["patient_id"]])
-            patient_ws.append(["Report Period", period])
-            patient_ws.append([])
-
-            # Patient summary
-            summary_headers = [
-                "Total Reminders",
-                "Completed",
-                "Missed",
-                "Pending",
-                "Completion %"
-            ]
-
-            patient_ws.append(summary_headers)
-
-            for cell in patient_ws[5]:
-                cell.font = Font(bold=True, color=HEADER_TEXT)
-                cell.fill = PatternFill("solid", fgColor=HEADER_FILL)
-
-            patient_ws.append([
-                int(patient["total"]),
-                int(patient["done"]),
-                int(patient["missed"]),
-                int(patient["pending"]),
-                f'{patient["completion_percentage"]}%'
-            ])
-
-            patient_ws.append([])
-
-            # Reminder details table
-            headers = [
-                "Date",
-                "Day",
-                "Time",
-                "Reminder",
-                "Details",
-                "Status",
-                "Confirmed At",
-                "Set By"
-            ]
-
-            patient_ws.append(headers)
-
-            header_row = patient_ws.max_row
-
-            for cell in patient_ws[header_row]:
-                cell.font = Font(bold=True, color=HEADER_TEXT)
-                cell.fill = PatternFill("solid", fgColor=HEADER_FILL)
-                cell.alignment = Alignment(vertical="center")
-
-            reminders = patient["reminder"]
-
-            if not reminders:
-                patient_ws.append([
-                    "No reminders scheduled in this period."
-                ])
-
-            else:
-                for i in range(len(reminders)):
-
-                    day = patient["date"][i]
-
-                    patient_ws.append([
-                        day.strftime("%d %b %Y"),
-                        patient["day"][i],
-                        patient["time"][i],
-                        patient["reminder"][i],
-                        patient["details"][i],
-                        patient["status"][i],
-                        patient["confirmed_at"][i],
-                        patient["set_by"][i]
-                    ])
-
-                    # Apply status color
-                    status = patient["status"][i]
-                    fill = STATUS_FILLS.get(status)
-
-                    if fill:
-                        patient_ws.cell(
-                            row=patient_ws.max_row,
-                            column=6
-                        ).fill = PatternFill(
-                            "solid",
-                            fgColor=fill
-                        )
-
-            self._widths(
-                patient_ws,
-                [16, 12, 12, 30, 35, 22, 16, 22]
-            )
-
-            patient_ws.freeze_panes = f"A{header_row + 1}"
-            patient_ws.auto_filter.ref = (
-                f"A{header_row}:H{patient_ws.max_row}"
-                if reminders else f"A{header_row}:H{header_row}"
-            )
-
-        # --------------------------------------------------
-        # 3. SAVE WORKBOOK
-        # --------------------------------------------------
+        if not active:
+            ws.append(["No active reminders."])
+        self._widths(ws, [30, 30, 10, 26, 16, 20])
 
         buffer = BytesIO()
         wb.save(buffer)
-
-        filename = (
-            f"Eunoia_Care_Report_{start:%Y-%m-%d}.xlsx"
-            if start == end
-            else (
-                f"Eunoia_Care_Report_{start:%Y-%m-%d}"
-                f"_to_{end:%Y-%m-%d}.xlsx"
-            )
-        )
-
-        return CombinedPatientReport(
-            start=start,
-            end=end,
-            filename=filename,
-            content=buffer.getvalue(),
-            total_patients=len(patients_data),
-        )
+        slug = re.sub(r"[^A-Za-z0-9]+", "-", name).strip("-") or f"patient-{patient.id}"
+        filename = f"{slug}_{start:%Y-%m-%d}.xlsx" if start == end else f"{slug}_{start:%Y-%m-%d}_to_{end:%Y-%m-%d}.xlsx"
+        return PatientReport(patient, start, end, filename, buffer.getvalue(), total, done, missed)
 
     def _header(self, ws, titles: list[str]) -> None:
         ws.append(titles)
@@ -471,28 +230,24 @@ class EmailReportService:
         )
         return [link.patient for link in links if link.patient]
 
-    def build_email(self, caretaker: User, kind: ReportKind, report: CombinedPatientReport) -> EmailMessage:
-        start, end = report.start, report.end
+    def build_email(self, caretaker: User, kind: ReportKind, reports: list[PatientReport]) -> EmailMessage:
+        start, end = reports[0].start, reports[0].end
         period = f"{start:%A %d %b %Y}" if kind == ReportKind.DAILY else f"{start:%d %b} – {end:%d %b %Y}"
         msg = EmailMessage()
         msg["Subject"] = f"Eunoia {kind.value} care report · {period}"
         msg["From"] = sender_address()
         msg["To"] = caretaker.email
 
-        lines = [
-            f"Hello {caretaker.name or 'there'},",
-            "",
-            f"Here is your {kind.value} care report for {period}.",
-            "",
-            "The attached Excel workbook contains:",
-            "- An overview of all patients.",
-            "- A separate detailed reminder sheet for each patient.",
-            "",
-            "You can turn these emails off in the Eunoia app:",
-            "Settings → Email reports.",
-        ]
+        lines = [f"Hello {caretaker.name or 'there'},", "", f"Here is the {kind.value} report for {period}.", ""]
+        for r in reports:
+            name = r.patient.name or r.patient.email
+            lines.append(f"• {name}: {r.done} of {r.total} reminders done, {r.missed} missed" if r.total
+                         else f"• {name}: no reminders scheduled")
+        lines += ["", "Each person's full report is attached as an Excel file.", "",
+                  "You can turn these emails off in the Eunoia app: Settings → Email reports.", "", "— Eunoia"]
         msg.set_content("\n".join(lines))
-        msg.add_attachment(report.content, maintype=XLSX_TYPE[0], subtype=XLSX_TYPE[1], filename=report.filename)
+        for r in reports:
+            msg.add_attachment(r.content, maintype=XLSX_TYPE[0], subtype=XLSX_TYPE[1], filename=r.filename)
         return msg
 
     def send(self, msg: EmailMessage) -> None:
@@ -504,21 +259,15 @@ class EmailReportService:
         if not patients:
             return 0
         start, end = report_range(kind, self._now())
-        patients_data = self.collect_all_patient_data(patients, start, end)
-        report = self.build_patients_report(patients_data, start, end)
-
-        with open(f"report_{caretaker.id}_{kind.value}.xlsx", "wb") as f:
-            f.write(report.content)
-
-        self.send(self.build_email(caretaker, kind, report))
-        logger.info("Sent {} report to user_id={} for {} patient(s)", kind.value, caretaker.id, len(patients_data))
-        return len(patients_data)
+        reports = [self.build_patient_report(p, start, end, caretaker) for p in patients]
+        self.send(self.build_email(caretaker, kind, reports))
+        logger.info("Sent {} report to user_id={} for {} patient(s)", kind.value, caretaker.id, len(reports))
+        return len(reports)
 
     def run(self, kind: ReportKind) -> dict:
         """Scheduler job: every caretaker who switched this report on. One failure doesn't stop the rest."""
         flag = User.email_daily_report if kind == ReportKind.DAILY else User.email_weekly_report
         caretakers = self.db.query(User).filter(flag.is_(True), User.role != UserRole.PATIENT).all()
-        print(len(caretakers))
         sent = skipped = failed = 0
         for caretaker in caretakers:
             try:

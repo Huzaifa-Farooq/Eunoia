@@ -21,8 +21,10 @@ def get_report(
     user: User = Depends(get_current_user),
 ):
     """Completed vs not for events and reminders in a day, week or month.
-    offset 0 is the current period, -1 the previous one. Patients omit patient_id."""
+    offset 0 is the current period, -1 the previous one. Patients omit patient_id and see all
+    their reminders; a caretaker sees only the reminders they created for the patient."""
     patient_id = patient_id or user.id
     if not CareService(db).can_manage_patient(user, patient_id):
         raise HTTPException(status_code=403, detail="You cannot see reports for this person")
-    return ReportService(db).build(patient_id, period, offset)
+    created_by_id = None if patient_id == user.id else user.id
+    return ReportService(db).build(patient_id, period, offset, reminders_created_by_id=created_by_id)

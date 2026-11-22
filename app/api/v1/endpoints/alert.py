@@ -19,9 +19,11 @@ def list_alerts(
     limit: int = 50,
     offset: int = 0,
     db: Session = Depends(get_db),
-    _ = Depends(verify_patient_access),
+    link = Depends(verify_patient_access),
 ):
-    alerts = AlertService(db).list_alerts(patient_id, only_open=only_open, limit=limit, offset=offset)
+    alerts = AlertService(db).list_alerts(
+        patient_id, only_open=only_open, limit=limit, offset=offset, caretaker_id=link.caretaker_id
+    )
     return [to_alert_response(a) for a in alerts]
 
 

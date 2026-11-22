@@ -17,7 +17,9 @@ class TimelineService:
         conversation_id: int,
         limit: int = 20,
         offset: int = 0,
+        added_by_user_id: int | None = None,
     ) -> list[TimelineMemoryResponse]:
+        """With `added_by_user_id` (a caretaker), only the memories that person added."""
         query = (
             self.db.query(Message)
             .join(Conversation, Conversation.id == Message.conversation_id)
@@ -29,6 +31,8 @@ class TimelineService:
             )
             .order_by(Message.id.desc())
         )
+        if added_by_user_id is not None:
+            query = query.filter(Message.added_by_user_id == added_by_user_id)
 
         rows = query.offset(offset).limit(limit).all()
         return [self._to_timeline_memory(row) for row in rows]

@@ -48,20 +48,25 @@ class ReminderService:
     # ── CRUD ────────────────────────────────────────────────────────────────
 
     def create_reminder(self, created_by: User, data: ReminderCreateRequest) -> CareReminder:
+        time_of_day = data.time_of_day.replace(second=0, microsecond=0, tzinfo=None)
+        if data.scheduled_date is not None:
+            if datetime.combine(data.scheduled_date, time_of_day) <= self._now():
+                raise HTTPException(status_code=400, detail="Choose a date and time in the future")
         return self.reminder_repo.create(
             patient_id=data.patient_id,
             created_by_id=created_by.id,
             title=data.title.strip(),
             details=(data.details or "").strip() or None,
-            time_of_day=data.time_of_day.replace(second=0, microsecond=0, tzinfo=None),
+            time_of_day=time_of_day,
             repeat_days=data.repeat_days,
+            scheduled_date=data.scheduled_date,
             requires_confirmation=data.requires_confirmation,
             alert_if_missed=data.alert_if_missed,
             alert_after_minutes=data.alert_after_minutes,
         )
 
-    def list_reminders(self, patient_id: int) -> list[CareReminder]:
-        return self.reminder_repo.list_active_by_patient(patient_id)
+    def list_reminders(self, patient_id: int, created_by_id: int | None = None) -> list[CareReminder]:
+        return self.reminder_repo.list_active_by_patient(patient_id, created_by_id)
 
     def get_reminder(self, reminder_id: int) -> CareReminder:
         reminder = self.reminder_repo.get(reminder_id)
@@ -92,9 +97,12 @@ class ReminderService:
     # ── Schedule ────────────────────────────────────────────────────────────
 
     def occurrence_on(self, reminder: CareReminder, day: date) -> datetime | None:
-        """When this reminder happens on `day`, or None if it does not repeat that day
-        or the reminder did not exist yet."""
-        if day.weekday() not in reminder.repeat_day_list:
+        """When this reminder happens on `day`, or None if it does not happen that day
+        (not a repeat day, not the one-time date) or the reminder did not exist yet."""
+        if reminder.is_one_time:
+            if day != reminder.scheduled_date:
+                return None
+        elif day.weekday() not in reminder.repeat_day_list:
             return None
         scheduled_for = datetime.combine(day, reminder.time_of_day.replace(tzinfo=None))
         if reminder.created_at:
@@ -150,12 +158,18 @@ class ReminderService:
             snoozed_until=log.snoozed_until if log and status == OccurrenceStatus.SNOOZED else None,
         )
 
-    def day_schedule(self, patient_id: int, day: date | None = None) -> list[ReminderOccurrenceResponse]:
+    def day_schedule(
+            self,
+            patient_id: int,
+            day: date | None = None,
+            created_by_id: int | None = None,
+        ) -> list[ReminderOccurrenceResponse]:
+        """A day's reminders; with `created_by_id`, only the ones that person created."""
         now = self._now()
         day = day or now.date()
         self.check_missed(patient_id)
 
-        reminders = self.reminder_repo.list_active_by_patient(patient_id)
+        reminders = self.reminder_repo.list_active_by_patient(patient_id, created_by_id)
         occurrences = [(r, self.occurrence_on(r, day)) for r in reminders]
         occurrences = [(r, at) for r, at in occurrences if at is not None]
 
@@ -171,6 +185,44 @@ class ReminderService:
             for r, at in occurrences
         ]
         return sorted(result, key=lambda o: o.scheduled_for)
+
+    def occurrences_between(
+            self,
+            patient_id: int,
+            start: date,
+            end: date,
+            max_days: int = 400,
+        ) -> list[tuple[CareReminder, list[ReminderOccurrenceResponse]]]:
+        """Every active reminder that happens between `start` and `end` (inclusive), with its
+        occurrences and their status. Used by recall/summarize for date-range questions."""
+        if end < start:
+            start, end = end, start
+        end = min(end, start + timedelta(days=max_days))
+        now = self._now()
+
+        reminders = self.reminder_repo.list_active_by_patient(patient_id)
+        logs = self.log_repo.list_for_reminders(
+            [r.id for r in reminders],
+            datetime.combine(start, time.min),
+            datetime.combine(end, time.max),
+        )
+        logs_by_key = {(log.reminder_id, log.scheduled_for): log for log in logs}
+
+        result = []
+        for reminder in reminders:
+            if reminder.is_one_time and not (start <= reminder.scheduled_date <= end):
+                continue
+            days = [reminder.scheduled_date] if reminder.is_one_time else [
+                start + timedelta(days=i) for i in range((end - start).days + 1)
+            ]
+            occurrences = []
+            for day in days:
+                at = self.occurrence_on(reminder, day)
+                if at is not None:
+                    occurrences.append(self._to_occurrence(reminder, at, logs_by_key.get((reminder.id, at)), now))
+            if occurrences:
+                result.append((reminder, occurrences))
+        return result
 
     def respond(
             self,
@@ -206,7 +258,7 @@ class ReminderService:
         """
         Marks yesterday's and today's unconfirmed reminders as missed and raises one alert per
         missed occurrence. There is no background job yet, so this runs whenever schedules or
-        alerts are read.
+        alerts are read. Reminders people set for themselves never raise caretaker alerts.
         """
         now = self._now()
         created: list[CareAlert] = []
@@ -214,6 +266,8 @@ class ReminderService:
         for reminder in self.reminder_repo.list_active_by_patient(patient_id):
             if not (reminder.requires_confirmation and reminder.alert_if_missed):
                 continue
+            if reminder.created_by_id == reminder.patient_id:
+                continue  # self-reminder: nobody else to alert
 
             for day in (now.date() - timedelta(days=1), now.date()):
                 scheduled_for = self.occurrence_on(reminder, day)

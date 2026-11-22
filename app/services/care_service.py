@@ -177,12 +177,20 @@ class CareService:
         latest = self.msg_repo.get_latest_user_message(conversation.id)
         return latest.created_at if latest else None
 
-    def list_patient_memories(self, patient_id: int, limit: int = 20, offset: int = 0) -> list[TimelineMemoryResponse]:
+    def list_patient_memories(
+            self,
+            patient_id: int,
+            caretaker_id: int,
+            limit: int = 20,
+            offset: int = 0,
+        ) -> list[TimelineMemoryResponse]:
+        """Only the memories this caretaker added for the patient, never the patient's own."""
         return TimelineService(self.db).list_memories(
             user_id=patient_id,
             conversation_id=self.get_patient_conversation_id(patient_id),
             limit=limit,
             offset=offset,
+            added_by_user_id=caretaker_id,
         )
 
     def add_memory_for_patient(self, caretaker: User, patient_id: int, content: str) -> TimelineMemoryResponse:
@@ -209,7 +217,9 @@ class CareService:
     def get_overview(self, link: CareLink) -> PatientOverviewResponse:
         patient = link.patient
         alert_service = AlertService(self.db)
-        today = ReminderService(self.db).day_schedule(patient.id)  # also raises missed-reminder alerts
+        caretaker_id = link.caretaker_id
+        # only this caretaker's reminders; also raises missed-reminder alerts
+        today = ReminderService(self.db).day_schedule(patient.id, created_by_id=caretaker_id)
 
         return PatientOverviewResponse(
             patient_id=patient.id,
@@ -219,12 +229,14 @@ class CareService:
             reminders_total=len(today),
             reminders_done=sum(1 for o in today if o.status.value == "done"),
             today_reminders=today,
-            open_alerts=alert_service.count_open(patient.id),
+            open_alerts=alert_service.count_open(patient.id, caretaker_id),
             latest_alerts=[
                 to_alert_response(a)
-                for a in alert_service.alert_repo.list_by_patient(patient.id, only_open=True, limit=3)
+                for a in alert_service.alert_repo.list_by_patient(
+                    patient.id, only_open=True, limit=3, caretaker_id=caretaker_id
+                )
             ],
-            recent_memories=self.list_patient_memories(patient.id, limit=3),
+            recent_memories=self.list_patient_memories(patient.id, caretaker_id, limit=3),
         )
 
 

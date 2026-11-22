@@ -642,8 +642,9 @@ def _try_year_only(text):
 
 # ── main pipeline ─────────────────────────────────────────────────────────────
 
-def extract_date_range(text) -> dict:
-    direction = _infer_direction(text)
+def extract_date_range(text, direction: str | None = None) -> dict:
+    """`direction` ('past'/'future') overrides the tense guessed from the text."""
+    direction = direction or _infer_direction(text)
     handlers = [
         _try_explicit_range,
         _try_last_n_units,
@@ -729,7 +730,8 @@ def parse_query(text):
         "date"           : { raw_match, label, date_from, date_to, ... },
         "topics"         : [ "exams", "data science", ... ],
         "labels"         : [ "label1", "label2", ... ],
-        "intent"         : "recall" | "summarize" | "delete" | "log"
+        "intent"         : "recall" | "summarize" | "delete" | "log",
+        "reminder"       : { title, time_of_day, repeat_days, scheduled_date, label } | None
     }
     """
     
@@ -739,4 +741,11 @@ def parse_query(text):
         "topics": extract_topic_keywords(text),
         "labels": extract_labels(text),
         "intent": detect_intent(text),
+        "reminder": _reminder_schedule(text),
     }
+
+
+def _reminder_schedule(text):
+    """A day + time in the text (e.g. "every sunday at 5PM", "12 September 2PM"), else None."""
+    from app.pipelines.query_parser.reminder_parser import extract_reminder_schedule  # avoids a circular import
+    return extract_reminder_schedule(text)

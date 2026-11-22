@@ -7,6 +7,7 @@ from app.db.session import get_db
 from app.api.deps import get_current_user, require_caretaker, verify_patient_access
 from app.models.user import User
 from app.models.care_link import CareLink
+from app.models.message import Message
 from app.services.care_service import CareService, to_link_response, to_code_response, to_alert_response
 from app.services.alert_service import AlertService
 from app.services.message_service import MessageService
@@ -196,9 +197,10 @@ def list_patient_memories(
     limit: int = 20,
     offset: int = 0,
     db: Session = Depends(get_db),
-    _ = Depends(verify_patient_access),
+    link: CareLink = Depends(verify_patient_access),
 ):
-    return CareService(db).list_patient_memories(patient_id, limit=limit, offset=offset)
+    """Only the memories this caretaker added for the patient."""
+    return CareService(db).list_patient_memories(patient_id, link.caretaker_id, limit=limit, offset=offset)
 
 
 @router.post("/patients/{patient_id}/memories", response_model=TimelineMemoryResponse)
@@ -218,8 +220,11 @@ def get_patient_memory_audio(
     patient_id: int,
     message_id: int,
     db: Session = Depends(get_db),
-    _ = Depends(verify_patient_access),
+    link: CareLink = Depends(verify_patient_access),
 ):
+    message = db.get(Message, message_id)
+    if message is None or message.added_by_user_id != link.caretaker_id:
+        raise HTTPException(status_code=404, detail="Audio file not found")
     try:
         audio_path = MessageService(db).get_audio_path(message_id, patient_id)
     except HTTPException:

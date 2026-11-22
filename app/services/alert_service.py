@@ -33,12 +33,22 @@ class AlertService:
         logger.info("Help requested patient_id={} caretakers={}", patient.id, len(caretakers))
         return alert, caretakers
 
-    def list_alerts(self, patient_id: int, only_open: bool = False, limit: int = 50, offset: int = 0) -> list[CareAlert]:
+    def list_alerts(
+            self,
+            patient_id: int,
+            only_open: bool = False,
+            limit: int = 50,
+            offset: int = 0,
+            caretaker_id: int | None = None,
+        ) -> list[CareAlert]:
+        """With `caretaker_id`, missed-reminder alerts only cover reminders that caretaker created."""
         self.reminder_service.check_missed(patient_id)
-        return self.alert_repo.list_by_patient(patient_id, only_open=only_open, limit=limit, offset=offset)
+        return self.alert_repo.list_by_patient(
+            patient_id, only_open=only_open, limit=limit, offset=offset, caretaker_id=caretaker_id
+        )
 
-    def count_open(self, patient_id: int) -> int:
-        return self.alert_repo.count_open(patient_id)
+    def count_open(self, patient_id: int, caretaker_id: int | None = None) -> int:
+        return self.alert_repo.count_open(patient_id, caretaker_id)
 
     def get_alert(self, alert_id: int) -> CareAlert:
         alert = self.alert_repo.get(alert_id)
