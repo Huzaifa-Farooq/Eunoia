@@ -56,9 +56,6 @@ def login(
     if not user:
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    if verification_enabled():
-        # Second step: a code to the account's email. Tokens come from /auth/verify-code.
-        return pending_response(EmailCodeService(db).start(EmailCodePurpose.LOGIN, user.email, user.id))
     return _signed_in(user)
 
 
