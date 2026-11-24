@@ -30,6 +30,7 @@ from app.services.reminder_service import ReminderService
 logger = get_logger(__name__)
 
 XLSX_TYPE = ("application", "vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+MAX_REPORT_RANGE_DAYS = 92
 DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 # Excel cell colours (the workbook's own palette, kept in one place)
@@ -78,6 +79,14 @@ def report_range(kind: ReportKind, now: datetime) -> tuple[date, date]:
         return day, day
     this_monday = today - timedelta(days=today.weekday())
     return this_monday - timedelta(days=7), this_monday - timedelta(days=1)
+
+
+def report_range_for(kind: ReportKind, day: date) -> tuple[date, date]:
+    """The report covering a chosen date: that day, or the Monday-Sunday week it falls in."""
+    if kind == ReportKind.DAILY:
+        return day, day
+    monday = day - timedelta(days=day.weekday())
+    return monday, monday + timedelta(days=6)
 
 
 def _status_label(status: OccurrenceStatus, day: date, today: date) -> str:
@@ -471,11 +480,15 @@ class EmailReportService:
         )
         return [link.patient for link in links if link.patient]
 
-    def build_email(self, caretaker: User, kind: ReportKind, report: CombinedPatientReport) -> EmailMessage:
+    def build_email(
+            self, caretaker: User, kind: ReportKind, report: CombinedPatientReport,
+            custom_range: bool = False
+            ) -> EmailMessage:
         start, end = report.start, report.end
-        period = f"{start:%A %d %b %Y}" if kind == ReportKind.DAILY else f"{start:%d %b} – {end:%d %b %Y}"
+        period = f"{start:%A %d %b %Y}" if start == end else f"{start:%d %b} - {end:%d %b %Y}"
+        label = "" if custom_range else f"{kind.value} "
         msg = EmailMessage()
-        msg["Subject"] = f"Eunoia {kind.value} care report · {period}"
+        msg["Subject"] = f"Eunoia {label}care report · {period}"
         msg["From"] = sender_address()
         msg["To"] = caretaker.email
 
@@ -498,19 +511,30 @@ class EmailReportService:
     def send(self, msg: EmailMessage) -> None:
         send_email(msg)
 
-    def send_to_caretaker(self, caretaker: User, kind: ReportKind) -> int:
-        """Emails this caretaker one report per patient. Returns how many patients were included."""
+    def send_to_caretaker(
+        self, caretaker: User, kind: ReportKind, day: date | None = None, end_date: date | None = None
+        ) -> int:
+        """Emails this caretaker. Returns how many patients were included.
+
+        With `day` and `end_date` both set, the report covers that custom range instead of a day/week."""
         patients = self._patients_of(caretaker)
         if not patients:
             return 0
-        start, end = report_range(kind, self._now())
+        custom_range = day is not None and end_date is not None
+        if custom_range:
+            start, end = day, end_date
+        elif day is None:
+            start, end = report_range(kind, self._now())
+        else:
+            start, end = report_range_for(kind, day)
+
         patients_data = self.collect_all_patient_data(patients, start, end)
         report = self.build_patients_report(patients_data, start, end)
 
         with open(f"report_{caretaker.id}_{kind.value}.xlsx", "wb") as f:
             f.write(report.content)
 
-        self.send(self.build_email(caretaker, kind, report))
+        self.send(self.build_email(caretaker, kind, report, custom_range=custom_range))
         logger.info("Sent {} report to user_id={} for {} patient(s)", kind.value, caretaker.id, len(patients_data))
         return len(patients_data)
 

@@ -35,3 +35,5 @@ class SendTestReportRequest(BaseModel):
     # Report for this day (daily) or the Monday-Sunday week containing it (weekly).
     # Left out: yesterday / last week.
     date: dt.date | None = None
+    # Set together with `date`: one report covering date..end_date instead (period is then ignored).
+    end_date: dt.date | None = None

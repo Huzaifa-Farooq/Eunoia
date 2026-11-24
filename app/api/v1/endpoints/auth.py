@@ -5,7 +5,7 @@ from app.core.rate_limit import client_key, code_attempt_limiter
 from app.db.session import get_db
 
 from app.services.auth_service import AuthService
-from app.services.care_service import CareService
+from app.services.care_service import PATIENT_EMAIL_DOMAIN, CareService
 from app.models.user import UserRole
 from app.core.security import (
     create_access_token,
@@ -14,11 +14,13 @@ from app.core.security import (
     is_expected_token_type,
 )
 from app.schemas.auth import (
+    ForgotPasswordRequest,
     JoinWithCodeRequest,
     LoginRequest,
     RefreshTokenRequest,
     RegisterRequest,
     ResendCodeRequest,
+    ResetPasswordRequest,
     VerifyCodeRequest,
 )
 from app.core.security import hash_password
@@ -121,6 +123,46 @@ def verify_code(
 def resend_code(data: ResendCodeRequest, db: Session = Depends(get_db)):
     """Emails a new code for the same sign up, login or patient account."""
     return pending_response(EmailCodeService(db).resend(data.verification_token))
+
+
+@router.post("/forgot-password")
+def forgot_password(data: ForgotPasswordRequest, db: Session = Depends(get_db)):
+    """Step 1 of a password reset: emails a 6-digit code to the account's address."""
+    email = data.email.strip()
+    users = AuthService(db).repository
+    user = users.get_user_by_email(email) or users.get_user_by_email(email.lower())
+    # patients made without an email get a placeholder address that cannot receive mail
+    if not user or user.email.endswith(f"@{PATIENT_EMAIL_DOMAIN}"):
+        raise HTTPException(status_code=404, detail="No account found with this email.")
+    codes = EmailCodeService(db)
+    wait = codes.seconds_until_next(EmailCodePurpose.RESET, user.id)
+    if wait:
+        raise HTTPException(status_code=429, detail=f"Please wait {wait} seconds before asking for a new code.")
+    return pending_response(codes.start(EmailCodePurpose.RESET, user.email, user.id))
+
+
+@router.post("/reset-password")
+def reset_password(
+    data: ResetPasswordRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    ):
+    """Step 2: checks the emailed code, saves the new password and signs the user in."""
+    key = client_key(request)
+    code_attempt_limiter.check(key)
+    try:
+        row = EmailCodeService(db).verify(data.verification_token, data.code, (EmailCodePurpose.RESET,))
+    except HTTPException as exc:
+        if exc.status_code == 400:
+            code_attempt_limiter.record_failure(key)
+        raise
+    user = db.get(User, row.user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="Account not found")
+    user.hashed_password = hash_password(data.new_password)
+    user.email_verified = True  # the code proved they own the inbox
+    db.commit()
+    return _signed_in(user)
 
 
 @router.post("/join")

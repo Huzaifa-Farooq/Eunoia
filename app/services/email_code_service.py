@@ -1,6 +1,6 @@
 """
-6-digit codes sent by email: on sign up, as the second step of login, and when a caretaker
-creates a patient account. The client only gets an opaque `verification_token`; the code
+6-digit codes sent by email: on sign up, as the second step of login, when a caretaker
+creates a patient account, and to reset a forgotten password. The client only gets an opaque `verification_token`; the code
 itself is stored hashed and must be typed in from the email.
 """
 import hashlib
@@ -28,11 +28,13 @@ _SUBJECTS = {
     EmailCodePurpose.SIGNUP: "Confirm your email for Eunoia",
     EmailCodePurpose.LOGIN: "Your Eunoia sign-in code",
     EmailCodePurpose.PATIENT: "Confirm this email for a new Eunoia account",
+    EmailCodePurpose.RESET: "Reset your Eunoia password",
 }
 _REASONS = {
     EmailCodePurpose.SIGNUP: "to finish creating your Eunoia account",
     EmailCodePurpose.LOGIN: "to sign in to Eunoia",
     EmailCodePurpose.PATIENT: "so your caretaker can finish setting up your Eunoia account",
+    EmailCodePurpose.RESET: "to set a new Eunoia password",
 }
 
 
@@ -82,6 +84,19 @@ class EmailCodeService:
         self.db.refresh(row)
         self._deliver(row, code)
         return row
+
+    def seconds_until_next(self, purpose: str, user_id: int) -> int:
+        """How long this account must wait before another code of this kind is sent (0 = now)."""
+        last = (
+            self.db.query(EmailCode)
+            .filter_by(user_id=user_id, purpose=purpose)
+            .order_by(EmailCode.sent_at.desc())
+            .first()
+        )
+        if not last:
+            return 0
+        wait = (last.sent_at + RESEND_AFTER - self._now()).total_seconds()
+        return int(wait) + 1 if wait > 0 else 0
 
     def resend(self, token: str) -> EmailCode:
         row = self._get_open(token)

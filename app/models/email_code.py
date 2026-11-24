@@ -9,6 +9,7 @@ class EmailCodePurpose:
     SIGNUP = "signup"    # prove the email of a new account
     LOGIN = "login"      # second step after the password
     PATIENT = "patient"  # caretaker creating a patient account; created only once verified
+    RESET = "reset"      # forgot password: the code allows setting a new one
 
 
 class EmailCode(Base):

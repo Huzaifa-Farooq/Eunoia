@@ -13,7 +13,7 @@ from app.schemas.user import (
     UpdateProfileRequest,
     UserResponse,
 )
-from app.services.email_report_service import EmailNotConfigured, EmailReportService, ReportKind
+from app.services.email_report_service import MAX_REPORT_RANGE_DAYS, EmailNotConfigured, EmailReportService, ReportKind
 
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -71,13 +71,26 @@ def send_test_report(
     user: User = Depends(get_current_user),
 ):
     """Sends the report to my email right now (works even if the setting is off)."""
-    if payload.date and payload.date > datetime.now().date():
+    today = datetime.now().date()
+    if payload.date and payload.date > today:
         raise HTTPException(status_code=400, detail="Pick today or an earlier date.")
+    if payload.end_date is not None:
+        if payload.date is None:
+            raise HTTPException(status_code=400, detail="Pick a start date for the range.")
+        if payload.end_date < payload.date:
+            raise HTTPException(status_code=400, detail="The end date must be on or after the start date.")
+        if payload.end_date > today:
+            raise HTTPException(status_code=400, detail="Pick today or an earlier end date.")
+        if (payload.end_date - payload.date).days >= MAX_REPORT_RANGE_DAYS:
+            raise HTTPException(status_code=400, detail=f"Pick a range of {MAX_REPORT_RANGE_DAYS} days or fewer.")
     try:
-        patients = EmailReportService(db).send_to_caretaker(user, ReportKind(payload.period), payload.date)
-    except EmailNotConfigured as e:
+        patients = EmailReportService(db).send_to_caretaker(
+            user, ReportKind(payload.period), payload.date, end_date=payload.end_date
+        )
+    except EmailNotConfigured:
         raise HTTPException(status_code=503, detail=str(e))
-    except Exception:
+    except Exception as e:
+        print(e)
         raise HTTPException(status_code=502, detail="The email could not be sent. Check the server's SMTP settings.")
     if patients == 0:
         raise HTTPException(status_code=400, detail="You are not caring for anyone yet, so there is nothing to report.")
