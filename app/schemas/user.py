@@ -1,3 +1,5 @@
+import datetime as dt
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -30,3 +32,6 @@ class ReportEmailSettingsRequest(BaseModel):
 
 class SendTestReportRequest(BaseModel):
     period: str = Field(default="daily", pattern="^(daily|weekly)$")
+    # Report for this day (daily) or the Monday-Sunday week containing it (weekly).
+    # Left out: yesterday / last week.
+    date: dt.date | None = None

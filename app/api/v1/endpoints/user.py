@@ -1,3 +1,4 @@
+from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
@@ -70,8 +71,10 @@ def send_test_report(
     user: User = Depends(get_current_user),
 ):
     """Sends the report to my email right now (works even if the setting is off)."""
+    if payload.date and payload.date > datetime.now().date():
+        raise HTTPException(status_code=400, detail="Pick today or an earlier date.")
     try:
-        patients = EmailReportService(db).send_to_caretaker(user, ReportKind(payload.period))
+        patients = EmailReportService(db).send_to_caretaker(user, ReportKind(payload.period), payload.date)
     except EmailNotConfigured as e:
         raise HTTPException(status_code=503, detail=str(e))
     except Exception:
