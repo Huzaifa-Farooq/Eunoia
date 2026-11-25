@@ -2,7 +2,7 @@ from app.models.message import AuthorType, Message
 from tests.test_care import link_caretaker, make_reminder_old, register_and_login
 
 
-def _make_event(db_session, user_id, when, status="not_started"):
+def _make_event(db_session, user_id, when, status="not_started", added_by_user_id=None):
     from app.repositories.conversation_repository import ConversationRepository
 
     convo = ConversationRepository(db_session).get_or_create_by_user_id(user_id)
@@ -14,6 +14,7 @@ def _make_event(db_session, user_id, when, status="not_started"):
         action_date_start=when,
         action_date_source="extracted",
         status=status,
+        added_by_user_id=added_by_user_id,
     )
     db_session.add(message)
     db_session.commit()
@@ -53,9 +54,13 @@ def test_message_status_owner_caretaker_and_stranger(client, db_session):
     denied = client.post("/api/v1/messages/status", json={"message_id": message_id, "status": "not_started"}, headers=stranger_headers)
     assert denied.status_code == 403
 
-    caretaker_headers, _, _ = register_and_login(client, role="caretaker")
+    caretaker_headers, caretaker_id, _ = register_and_login(client, role="caretaker")
     link_caretaker(client, patient_headers, caretaker_headers)
-    allowed = client.post("/api/v1/messages/status", json={"message_id": message_id, "status": "in_progress"}, headers=caretaker_headers)
+    # a linked caretaker only changes the memories they added themselves
+    not_theirs = client.post("/api/v1/messages/status", json={"message_id": message_id, "status": "in_progress"}, headers=caretaker_headers)
+    assert not_theirs.status_code == 403
+    added_by_them = _make_event(db_session, patient_id, datetime.now(), added_by_user_id=caretaker_id)
+    allowed = client.post("/api/v1/messages/status", json={"message_id": added_by_them, "status": "in_progress"}, headers=caretaker_headers)
     assert allowed.status_code == 200
 
 

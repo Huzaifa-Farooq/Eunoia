@@ -40,16 +40,16 @@ def test_signup_needs_the_emailed_code(client, codes):
     assert _verify(client, token, codes[email]).status_code == 400  # one use only
 
 
-def test_login_sends_a_code_and_tokens_only_after_it(client, codes):
+def test_login_returns_tokens_without_a_second_code(client, codes):
     email, token = _register(client, codes)
     _verify(client, token, codes[email])
+    codes.clear()
 
     login = client.post("/api/v1/auth/login", json={"email": email, "password": "strong-pass-1"})
     assert login.status_code == 200
-    assert login.json()["verification_required"] is True and "access_token" not in login.json()
-    signed_in = _verify(client, login.json()["verification_token"], codes[email])
-    assert signed_in.status_code == 200
-    me = client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {signed_in.json()['access_token']}"})
+    assert "access_token" in login.json() and "verification_required" not in login.json()
+    assert codes == {}  # no email code is sent at login
+    me = client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {login.json()['access_token']}"})
     assert me.json()["email"] == email
 
     assert client.post("/api/v1/auth/login", json={"email": email, "password": "nope"}).status_code == 401
@@ -107,9 +107,9 @@ def test_patient_account_is_created_only_after_code(client, codes):
     assert len(done.json()["join_code"]["code"]) == 6
     assert [p["name"] for p in client.get("/api/v1/care/patients", headers=headers).json()] == ["Fatima"]
 
-    # the patient can now log in with that email + password (and gets a code too)
-    login = client.post("/api/v1/auth/login", json={"email": patient_email, "password": "patient-pass-1"}).json()
-    assert _verify(client, login["verification_token"], codes[patient_email]).status_code == 200
+    # the patient can now log in with that email + password
+    login = client.post("/api/v1/auth/login", json={"email": patient_email, "password": "patient-pass-1"})
+    assert login.status_code == 200 and "access_token" in login.json()
 
 
 def test_another_caretaker_cannot_use_the_patient_code(client, codes):
@@ -129,3 +129,50 @@ def test_another_caretaker_cannot_use_the_patient_code(client, codes):
         headers=b,
     )
     assert r.status_code == 403
+
+
+# ── Forgot password ─────────────────────────────────────────────────────
+
+def _verified_account(client, codes, password="old-pass-1"):
+    email = f"user_{uuid.uuid4().hex[:8]}@example.com"
+    r = client.post("/api/v1/auth/register", json={"name": "Hamza", "email": email, "password": password})
+    assert _verify(client, r.json()["verification_token"], codes[email]).status_code == 200
+    return email
+
+
+def _reset(client, token, code, new_password="new-pass-1"):
+    return client.post("/api/v1/auth/reset-password",
+                       json={"verification_token": token, "code": code, "new_password": new_password})
+
+
+def test_forgot_password_resets_with_the_emailed_code(client, codes):
+    email = _verified_account(client, codes)
+    started = client.post("/api/v1/auth/forgot-password", json={"email": email})
+    assert started.status_code == 200
+    token = started.json()["verification_token"]
+
+    wrong = "000000" if codes[email] != "000000" else "111111"
+    assert _reset(client, token, wrong).status_code == 400
+
+    ok = _reset(client, token, codes[email])
+    assert ok.status_code == 200 and "access_token" in ok.json()  # signed in straight away
+    assert client.post("/api/v1/auth/login", json={"email": email, "password": "old-pass-1"}).status_code == 401
+    assert client.post("/api/v1/auth/login", json={"email": email, "password": "new-pass-1"}).status_code == 200
+    assert _reset(client, token, codes[email], "another-pass").status_code == 400  # one use only
+
+
+def test_forgot_password_unknown_email(client, codes):
+    assert client.post("/api/v1/auth/forgot-password", json={"email": "nobody@example.com"}).status_code == 404
+
+
+def test_forgot_password_waits_before_another_code(client, codes):
+    email = _verified_account(client, codes)
+    assert client.post("/api/v1/auth/forgot-password", json={"email": email}).status_code == 200
+    again = client.post("/api/v1/auth/forgot-password", json={"email": email})
+    assert again.status_code == 429
+
+
+def test_reset_password_rejects_a_signup_code(client, codes):
+    email = f"user_{uuid.uuid4().hex[:8]}@example.com"
+    _, signup_token = _register(client, codes, email=email)
+    assert _reset(client, signup_token, codes[email]).status_code == 400  # only reset codes can set a password
