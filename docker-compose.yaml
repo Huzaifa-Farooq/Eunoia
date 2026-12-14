@@ -1,4 +1,3 @@
-# docker-compose.yml
 services:
   db:
     image: pgvector/pgvector:pg16-trixie
@@ -10,6 +9,53 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eunoia -d eunoia_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    image: eunoia-app:latest
+    build: .
+    env_file: .env
+    environment: &app-env
+      DB_URL: postgresql://eunoia:eunoia@db:5432/eunoia_db
+      FILE_STORAGE_PATH: /data/audio_files
+    ports:
+      - "8000:8000"
+    volumes:
+      - audio:/data/audio_files
+      - models:/models
+      - logs:/app/logs
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8000/docs"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+
+  # Caretaker report emails (APScheduler).
+  scheduler:
+    image: eunoia-app:latest
+    env_file: .env
+    environment: *app-env
+    command: ["python", "-m", "app.scheduler"]
+    volumes:
+      - models:/models
+      - logs:/app/logs
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   pgdata:
+  audio:
+  models:
+  logs:
