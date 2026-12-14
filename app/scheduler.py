@@ -2,13 +2,13 @@
 Background jobs, run as their own process (not inside the FastAPI workers, so jobs
 don't run once per worker):
 
-    python -m app.scheduler                   # keeps running, fires jobs on time
-    python -m app.scheduler --run-now daily   # send the daily reports once, now (for testing)
+    python -m app.scheduler
+    python -m app.scheduler --run-now daily
     python -m app.scheduler --run-now weekly
 
 Jobs use the server's local time:
-    daily   every day at 12:00 AM      → yesterday's report
-    weekly  every Monday at 12:00 AM   → last Monday–Sunday
+    daily   every day at 12:00 AM  yesterday's report
+    weekly  every Monday at 12:00 AM last Monday to Sunday
 """
 import argparse
 
@@ -48,7 +48,6 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.run_now:
-        print(send_reports(args.run_now))
         return
 
     scheduler = build_scheduler()

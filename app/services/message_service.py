@@ -231,6 +231,8 @@ class MessageService:
         if not user_text:
             raise HTTPException(status_code=400, detail="Either text or audio input is required")
 
+        print("sdfdsfsdfsd3")
+
         audio_file_id = aud_obj.id if aud_obj else None
         operation = self._normalize_operation(operation)
         parsed = parse_query(user_text)
@@ -239,11 +241,15 @@ class MessageService:
         date_to = parsed_date.get("date_to") if parsed_date.get("matched") else None
         labels = parsed.get("labels") or []
 
+        print("sdfdsfsdfsd4")
+
         action_date_start: datetime | None = None
         action_date_end: datetime | None = None
         action_date_source: str | None = None
         if operation == "memorize":
             action_date_start, action_date_end, action_date_source = self._resolve_action_dates(parsed_date)
+
+        print("sdfdsfsdfsd5")
 
         logger.info(
             "Parsed user query operation='{}' parser_intent='{}' labels={} date_from={} date_to={} action_date_source={}",

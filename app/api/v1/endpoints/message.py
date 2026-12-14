@@ -30,10 +30,13 @@ def send_message(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user)
 ):
+    print("sdfdsfsdfsd")
     convo_service = ConversationService(db)
     if not convo_service.user_has_access_to_conversation(user.id, conversation_id):
+        print("No access to convo")
         raise HTTPException(status_code=403, detail="Access to this conversation is forbidden")
 
+    print("sdfdsfsdfsd2")
     service = MessageService(db)
     agent_reply = service.send_message(
         user_id=user.id,

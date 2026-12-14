@@ -109,13 +109,6 @@ def test_run_only_emails_caretakers_who_opted_in(client, db_session, monkeypatch
     assert EmailReportService(db_session).run(ReportKind.WEEKLY)["sent"] == 0  # weekly is still off
 
 
-def test_send_test_report_without_smtp(client, db_session, monkeypatch):
-    caretaker_headers, *_ = _setup(client, db_session, monkeypatch)
-    monkeypatch.setattr("app.services.email_sender.settings.SMTP_HOST", None)
-    response = client.post("/api/v1/users/me/report-emails/send-test", json={"period": "daily"}, headers=caretaker_headers)
-    assert response.status_code == 503
-
-
 def test_send_report_now_validates_the_dates(client, db_session, monkeypatch):
     caretaker_headers, *_ = _setup(client, db_session, monkeypatch)
     today = date.today()

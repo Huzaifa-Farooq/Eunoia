@@ -77,7 +77,6 @@ class MessageEmbeddingRepository:
                 query = query.filter(Message.action_date_start <= to_value)
                 
         elif created_date_range and (created_date_range.date_from or created_date_range.date_to):
-            print(created_date_range)
             from_value = created_date_range.date_from
             to_value = created_date_range.date_to
             if from_value:
@@ -187,7 +186,6 @@ class MessageEmbeddingRepository:
             return {"matches": []}
  
         # ::regconfig keeps the expression identical to the GIN index
-        # (and works with drivers that bind parameters server-side).
         config = literal_column("'english'::regconfig")
         tsv = func.to_tsvector(config, Message.content)
         tsq = func.to_tsquery(config, or_query)

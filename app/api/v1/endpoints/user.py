@@ -89,8 +89,7 @@ def send_test_report(
         )
     except EmailNotConfigured:
         raise HTTPException(status_code=503, detail=str(e))
-    except Exception as e:
-        print(e)
+    except Exception:
         raise HTTPException(status_code=502, detail="The email could not be sent. Check the server's SMTP settings.")
     if patients == 0:
         raise HTTPException(status_code=400, detail="You are not caring for anyone yet, so there is nothing to report.")
